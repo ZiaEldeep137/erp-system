@@ -57,6 +57,11 @@ window.ERP_API = (function () {
     remove: function (collection, id) { return request("DELETE", "/api/" + collection + "/" + encodeURIComponent(id)); },
     saveSettings: function (settings) { return request("PUT", "/api/settings", settings); },
     reset: function () { return request("POST", "/api/admin/reset", {}); },
+    platformCompanies: function () { return request("GET", "/api/platform/companies"); },
+    platformStats: function () { return request("GET", "/api/platform/stats"); },
+    createCompany: function (company) { return request("POST", "/api/platform/companies", company); },
+    updateCompany: function (id, company) { return request("PUT", "/api/platform/companies/" + encodeURIComponent(id), company); },
+    deleteCompany: function (id) { return request("DELETE", "/api/platform/companies/" + encodeURIComponent(id)); },
     importData: function (data) { return request("POST", "/api/admin/import", data); }
   };
 })();

@@ -2,6 +2,11 @@
   var COLLECTIONS = ["users", "categories", "warehouses", "products", "stockMovements", "customers", "sales", "suppliers", "purchases", "departments", "employees", "attendance", "payroll", "projects", "tasks", "classes", "students", "teachers", "grades", "fees", "expenses", "revenues", "activity"];
   var db = emptyDb();
   var session = null;
+  var company = null;
+  var companies = [];
+  var permissions = {};
+  var ROLE_LABELS = { superadmin: "مالك المنصة", admin: "مدير الشركة", manager: "مدير", hr: "موارد بشرية", accountant: "محاسب", sales: "مندوب مبيعات", warehouse: "أمين مخزن", teacher: "معلم", employee: "موظف" };
+  function roleLabel(role) { return ROLE_LABELS[role] || role; }
   var booting = true;
   var state = { page: "dashboard", search: "", filter: "", sidebarOpen: false, profileOpen: false, authView: "login", resetToken: "" };
   var LANG_KEY = "erp_lang_v1";
@@ -152,7 +157,33 @@
     "الصورة كبيرة جداً، اختر صورة أصغر": "Image is too large, choose a smaller image",
     "مرحباً": "Hello", "أريد الاستفسار عن": "I would like to ask about",
     "النظام": "System", "تسجيل دخول: ": "Login: ", "المبيعات": "Sales", "المشتريات": "Purchases", "الدرجة": "Score", "كل التصنيفات": "All Categories", "كل ": "All ", "تمت إضافة ": "Added ", "تم تعديل ": "Edited ",
-    "تم حذف ": "Deleted ", "تم إنشاء ": "Created ", " بقيمة ": " worth "
+    "تم حذف ": "Deleted ", "تم إنشاء ": "Created ", " بقيمة ": " worth ",
+    "مالك المنصة": "Platform Owner", "مدير الشركة": "Company Admin", "موارد بشرية": "HR",
+    "محاسب": "Accountant", "مندوب مبيعات": "Sales Rep", "أمين مخزن": "Warehouse Keeper",
+    "المنصة": "Platform", "الشركات": "Companies", "إدارة الشركات": "Company Management",
+    "إضافة شركة": "Add Company", "تعديل شركة": "Edit Company", "اسم الشركة": "Company Name",
+    "رابط الشركة (slug)": "Company Slug", "النشاط": "Activity", "تجارة": "Trade", "خدمات": "Services",
+    "مدرسة": "School", "كل الأنشطة": "All Activities", "الباقة": "Plan", "مجانية": "Free",
+    "أساسية": "Basic", "احترافية": "Pro", "مؤسسات": "Enterprise", "حد المقاعد": "Seat Limit",
+    "حالة الاشتراك": "Subscription Status", "تجريبي": "Trial", "موقوف": "Suspended", "منتهي": "Expired",
+    "انتهاء الاشتراك": "Subscription Ends", "اللون الأساسي": "Primary Color", "شعار الشركة": "Company Logo",
+    "اختيار شعار": "Choose Logo", "إزالة الشعار": "Remove Logo", "العنوان": "Address",
+    "بريد الشركة": "Company Email", "هاتف الشركة": "Company Phone", "الموديولات المفعلة": "Enabled Modules",
+    "اسم مدير الشركة": "Company Admin Name", "بريد مدير الشركة": "Company Admin Email",
+    "كلمة مرور مدير الشركة": "Company Admin Password", "إيقاف": "Suspend", "تفعيل": "Activate",
+    "إجمالي الشركات": "Total Companies", "شركات نشطة": "Active Companies", "شركات تجريبية": "Trial Companies",
+    "شركات موقوفة": "Suspended Companies", "إجمالي المستخدمين": "Total Users", "المقاعد": "Seats",
+    "المستخدمون / المقاعد": "Users / Seats", "حذف الشركة": "Delete Company",
+    "سيتم حذف الشركة وكل بياناتها ومستخدميها نهائياً. هل أنت متأكد؟": "The company and all its data and users will be permanently deleted. Are you sure?",
+    "تم حفظ الشركة بنجاح ✅": "Company saved successfully ✅", "تم حذف الشركة بنجاح": "Company deleted successfully",
+    "تم إيقاف الشركة": "Company suspended", "تم تفعيل الشركة": "Company activated",
+    "شركة تجارة — النور": "Trade Company — Alnoor", "شركة خدمات — الأفق": "Services Company — Ofoq",
+    "مدرسة — النور الدولية": "School — Alnoor International", "منصة ERP — مالك النظام": "ERP Platform — System Owner",
+    "منصة ERP لإدارة الشركات": "ERP Platform for Company Management",
+    "نظام ERP متعدد الشركات: كل شركة ببياناتها وصلاحياتها وبراندها": "Multi-company ERP: every company has its own data, permissions and branding",
+    "بيانات الشركة والبراند": "Company Data & Branding", "النشاط والباقة والاشتراك يديرها مالك المنصة": "Activity, plan and subscription are managed by the platform owner",
+    "تم إيقاف اشتراك شركتك مؤقتاً، تواصل مع إدارة المنصة": "Your company subscription is suspended, contact the platform admin",
+    "انتهى اشتراك شركتك، تواصل مع إدارة المنصة للتجديد": "Your company subscription has expired, contact the platform admin to renew"
   };
   var I18N_KEYS = Object.keys(I18N).sort(function (a, b) { return b.length - a.length; });
   function t(text) {
@@ -208,7 +239,7 @@
   }
 
   function emptyDb() {
-    var data = { settings: { companyName: "شركة الأفق لإدارة الأعمال", currency: "EGP", taxRate: 14, theme: "dark", whatsapp: "" } };
+    var data = { settings: { companyName: "منصة ERP لإدارة الشركات", currency: "EGP", taxRate: 14, theme: "dark", whatsapp: "", logo: "", primaryColor: "#14b8a6" } };
     COLLECTIONS.forEach(function (c) { data[c] = []; });
     return data;
   }
@@ -218,6 +249,15 @@
     COLLECTIONS.forEach(function (c) { if (Array.isArray(data[c])) db[c] = data[c]; });
     if (data.settings) db.settings = data.settings;
     if (theme && session && session.user && session.user.role !== "admin") db.settings.theme = theme;
+    company = data.company || null;
+    companies = Array.isArray(data.companies) ? data.companies : (company ? [company] : []);
+    permissions = data.permissions || {};
+    if (data.user && session) session.user = data.user;
+    applyBrand();
+  }
+  function applyBrand() {
+    var color = (company && company.primaryColor) || db.settings.primaryColor || "#14b8a6";
+    document.documentElement.style.setProperty("--brand", color);
   }
   function reloadDb() {
     return window.ERP_API.bootstrap().then(function (data) { applyBootstrap(data); return data; });
@@ -265,21 +305,29 @@
       unpaid: ["غير مدفوعة", "b-danger"], active: ["نشط", "b-ok"], onleave: ["في إجازة", "b-warn"],
       inactive: ["غير نشط", "b-muted"], present: ["حاضر", "b-ok"], absent: ["غائب", "b-danger"],
       late: ["متأخر", "b-warn"], todo: ["قيد الانتظار", "b-muted"], doing: ["قيد التنفيذ", "b-info"],
-      done: ["مكتملة", "b-ok"], admin: ["مدير النظام", "b-violet"], manager: ["مدير", "b-info"],
-      employee: ["موظف", "b-muted"], teacher: ["معلم", "b-info"]
+      done: ["مكتملة", "b-ok"], admin: ["مدير الشركة", "b-violet"], manager: ["مدير", "b-info"],
+      employee: ["موظف", "b-muted"], teacher: ["معلم", "b-info"], superadmin: ["مالك المنصة", "b-violet"],
+      hr: ["موارد بشرية", "b-info"], accountant: ["محاسب", "b-ok"], sales: ["مندوب مبيعات", "b-warn"],
+      warehouse: ["أمين مخزن", "b-muted"], trial: ["تجريبي", "b-warn"], suspended: ["موقوف", "b-danger"],
+      expired: ["منتهي", "b-danger"], trade: ["تجارة", "b-info"], services: ["خدمات", "b-violet"],
+      school: ["مدرسة", "b-warn"], all: ["كل الأنشطة", "b-ok"], free: ["مجانية", "b-muted"],
+      basic: ["أساسية", "b-info"], pro: ["احترافية", "b-violet"], enterprise: ["مؤسسات", "b-ok"]
     };
     var m = map[v] || [v, "b-muted"];
     return badge(m[0], m[1]);
   }
-  function canAccess(page) {
+  function canAction(page, action) {
     var u = currentUser();
     if (!u) return false;
-    if (u.role === "admin") return true;
-    if (u.role === "manager") return page !== "settings" && page !== "users";
-    if (u.role === "teacher") return ["dashboard", "students", "teachers", "classes", "grades", "fees", "tasks", "attendance"].indexOf(page) >= 0;
-    return ["dashboard", "products", "sales", "customers", "tasks", "attendance"].indexOf(page) >= 0;
+    var actions = permissions[page] || [];
+    if (actions.indexOf(action || "view") < 0) return false;
+    if (u.role === "superadmin") return page === "platform" || page === "dashboard";
+    if (page === "dashboard" || page === "activity") return true;
+    var enabled = (company && company.enabledModules) || [];
+    return enabled.indexOf(page) >= 0;
   }
-  function canDelete() { var u = currentUser(); return u && (u.role === "admin" || u.role === "manager"); }
+  function canAccess(page) { return canAction(page, "view"); }
+  function canDelete(page) { return canAction(page, "delete"); }
   var NAV = [
     ["الرئيسية", [["dashboard", "🏠", "لوحة التحكم"]]],
     ["المخزون والمبيعات", [
@@ -298,6 +346,7 @@
     ["المحاسبة", [
       ["expenses", "📉", "المصروفات"], ["revenues", "📈", "الإيرادات"], ["reports", "📑", "التقارير"]
     ]],
+    ["المنصة", [["platform", "🏢", "الشركات"]]],
     ["النظام", [["users", "🔐", "المستخدمون"], ["settings", "⚙️", "الإعدادات"]]]
   ];
   function pageTitle(page) {
@@ -633,7 +682,7 @@
         { k: "name", label: "الاسم", required: true },
         { k: "email", label: "البريد الإلكتروني", type: "email", required: true },
         { k: "password", label: "كلمة المرور (اتركها فارغة عند التعديل للإبقاء عليها)" },
-        { k: "role", label: "الدور", type: "select", options: [["admin", "مدير النظام"], ["manager", "مدير"], ["employee", "موظف"], ["teacher", "معلم"]], required: true },
+        { k: "role", label: "الدور", type: "select", options: [["admin", "مدير الشركة"], ["manager", "مدير"], ["hr", "موارد بشرية"], ["accountant", "محاسب"], ["sales", "مندوب مبيعات"], ["warehouse", "أمين مخزن"], ["teacher", "معلم"], ["employee", "موظف"]], required: true },
         { k: "phone", label: "رقم الهاتف (واتساب)" }, { k: "title", label: "المسمى الوظيفي" },
         { k: "department", label: "القسم" }
       ],
@@ -708,7 +757,7 @@
       return;
     }
     if (!u) { app.innerHTML = trHtml(loginHtml()); bindLogin(); return; }
-    if (!canAccess(state.page)) state.page = "dashboard";
+    if (!canAccess(state.page)) state.page = u.role === "superadmin" ? "platform" : "dashboard";
     app.innerHTML = trHtml(
       '<div class="layout">' +
       '<div class="overlay-bg' + (state.sidebarOpen ? " show" : "") + '" id="overlay-bg"></div>' +
@@ -719,11 +768,22 @@
     bindPage();
   }
   function loginHtml() {
-    var demos = [
-      ["مدير النظام", "admin@erp.local", "admin123"],
-      ["مدير", "manager@erp.local", "manager123"],
-      ["موظف", "employee@erp.local", "employee123"],
-      ["معلم", "teacher@erp.local", "teacher123"]
+    var demoGroups = [
+      ["منصة ERP — مالك النظام", [["مالك المنصة", "superadmin@erp.local", "super123"]]],
+      ["شركة تجارة — النور", [
+        ["مدير الشركة", "admin@erp.local", "admin123"], ["مدير", "manager@erp.local", "manager123"],
+        ["موارد بشرية", "hr@erp.local", "hr123"], ["محاسب", "accountant@erp.local", "account123"],
+        ["مندوب مبيعات", "sales@erp.local", "sales123"], ["أمين مخزن", "warehouse@erp.local", "warehouse123"],
+        ["موظف", "employee@erp.local", "employee123"]
+      ]],
+      ["شركة خدمات — الأفق", [
+        ["مدير الشركة", "services@erp.local", "services123"], ["موارد بشرية", "hr@services.erp.local", "hr123"],
+        ["محاسب", "accountant@services.erp.local", "account123"]
+      ]],
+      ["مدرسة — النور الدولية", [
+        ["مدير الشركة", "school@erp.local", "school123"], ["موارد بشرية", "hr@school.erp.local", "hr123"],
+        ["محاسب", "accountant@school.erp.local", "account123"], ["معلم", "teacher@school.erp.local", "teacher123"]
+      ]]
     ];
     var head = '<div class="login-wrap"><div class="login-card">' +
       '<div class="login-lang">' + langBtnHtml() + "</div>" +
@@ -748,7 +808,7 @@
         '<button class="link-btn" id="back-login" type="button">العودة لتسجيل الدخول</button></div></div>';
     }
     return head +
-      '<p class="sub">نظام متكامل لإدارة المبيعات والمخزون والموظفين والمدرسة والمحاسبة</p>' +
+      '<p class="sub">نظام ERP متعدد الشركات: كل شركة ببياناتها وصلاحياتها وبراندها</p>' +
       '<div class="err" id="login-err"></div>' +
       '<form id="login-form"><div class="field"><label>البريد الإلكتروني</label>' +
       '<input type="email" id="login-email" required placeholder="admin@erp.local"></div>' +
@@ -757,9 +817,11 @@
       '<button class="btn btn-primary" type="submit">تسجيل الدخول</button></form>' +
       '<button class="link-btn" id="forgot-link" type="button">نسيت كلمة المرور؟</button>' +
       '<div class="demo-box"><h4>حسابات تجريبية — اضغط للدخول مباشرة</h4>' +
-      demos.map(function (d) {
-        return '<div class="demo-row"><span><b>' + d[0] + '</b><br><code>' + d[1] + " / " + d[2] + '</code></span>' +
-          '<button class="btn btn-sm" data-demo="' + d[1] + '" data-pass="' + d[2] + '">دخول</button></div>';
+      demoGroups.map(function (group) {
+        return '<div class="demo-group"><h5>' + group[0] + "</h5>" + group[1].map(function (d) {
+          return '<div class="demo-row"><span><b>' + d[0] + '</b><br><code>' + d[1] + " / " + d[2] + '</code></span>' +
+            '<button class="btn btn-sm" data-demo="' + d[1] + '" data-pass="' + d[2] + '">دخول</button></div>';
+        }).join("") + "</div>";
       }).join("") + "</div></div></div>";
   }
   function doLogin(email, password) {
@@ -767,9 +829,13 @@
     if (err) { err.textContent = t("جاري تسجيل الدخول..."); err.classList.add("show"); }
     window.ERP_API.login(email, password).then(function (data) {
       session = { user: data.user };
+      company = data.company || null;
+      permissions = data.permissions || {};
       return reloadDb();
     }).then(function () {
-      state.page = "dashboard"; state.search = ""; state.filter = "";
+      state.page = session.user.role === "superadmin" ? "platform" : "dashboard";
+      state.search = ""; state.filter = "";
+      if (session.user.role === "superadmin") return null;
       return logActivity("تسجيل دخول: " + session.user.name);
     }).then(function () {
       return reloadDb();
@@ -843,11 +909,17 @@
           '<span class="ico">' + item[1] + "</span>" + item[2] + "</a>";
       }).join("");
     }).join("");
+    var brandName = company ? company.name : db.settings.companyName;
+    var brandLogo = (company && company.logo) || db.settings.logo;
+    var logoHtml = brandLogo
+      ? '<div class="logo logo-img"><img src="' + brandLogo + '" alt=""></div>'
+      : '<div class="logo">' + esc(brandName ? brandName.charAt(0) : "E") + "</div>";
     return '<aside class="sidebar' + (state.sidebarOpen ? " open" : "") + '">' +
-      '<div class="brand"><div class="logo">ERP</div><div><h2>' + esc(db.settings.companyName) + "</h2><span>نظام إدارة الأعمال</span></div></div>" +
+      '<div class="brand">' + logoHtml + '<div><h2>' + esc(brandName) + "</h2><span>" +
+      (u.role === "superadmin" ? "المنصة" : "نظام إدارة الأعمال") + "</span></div></div>" +
       '<nav class="nav">' + nav + "</nav>" +
       '<div class="side-user">' + avatarHtml(u) + '<div class="info"><b>' + esc(u.name) + "</b><span>" +
-      (({ admin: "مدير النظام", manager: "مدير", employee: "موظف", teacher: "معلم" })[u.role] || u.role) + '</span></div>' +
+      roleLabel(u.role) + '</span></div>' +
       '<button class="icon-btn" id="logout-btn" title="تسجيل الخروج">⏻</button></div></aside>';
   }
   function profileMenuHtml(u) {
@@ -872,6 +944,10 @@
   }
   function doLogout() {
     session = null;
+    company = null;
+    companies = [];
+    permissions = {};
+    document.documentElement.style.removeProperty("--brand");
     state.profileOpen = false;
     window.ERP_API.setToken("");
     db = emptyDb();
@@ -895,7 +971,7 @@
       '<div class="field"><label>رقم الهاتف (واتساب)</label><input name="phone" value="' + esc(u.phone || "") + '"></div>' +
       '<div class="field"><label>المسمى الوظيفي</label><input name="title" value="' + esc(u.title || "") + '"></div>' +
       '<div class="field"><label>القسم</label><input name="department" value="' + esc(u.department || "") + '"></div>' +
-      '<div class="field"><label>الدور</label><input value="' + esc(({ admin: "مدير النظام", manager: "مدير", employee: "موظف", teacher: "معلم" })[u.role] || u.role) + '" disabled></div>' +
+      '<div class="field"><label>الدور</label><input value="' + esc(roleLabel(u.role)) + '" disabled></div>' +
       '</div><div class="modal-foot"><button type="submit" class="btn btn-primary">💾 حفظ الحساب</button>' +
       '<button type="button" class="btn" data-close>إلغاء</button></div></form>');
     document.querySelectorAll("[data-close]").forEach(function (b) { b.addEventListener("click", closeModal); });
@@ -1020,7 +1096,9 @@
     var search = document.getElementById("top-search");
     search.addEventListener("input", function () {
       state.search = search.value;
-      if (state.page === "dashboard" || state.page === "settings" || state.page === "reports") state.page = "products";
+      if (state.page === "dashboard" || state.page === "settings" || state.page === "reports" || state.page === "platform") {
+        state.page = currentUser() && currentUser().role === "superadmin" ? "platform" : "products";
+      }
       var content = document.getElementById("content");
       content.innerHTML = trHtml(pageHtml());
       bindPage();
@@ -1031,6 +1109,7 @@
     });
   }
   function pageHtml() {
+    if (state.page === "platform") return platformHtml();
     if (state.page === "dashboard") return dashboardHtml();
     if (state.page === "sales") return invoicesHtml("sales");
     if (state.page === "purchases") return invoicesHtml("purchases");
@@ -1039,6 +1118,7 @@
     return moduleHtml(state.page);
   }
   function bindPage() {
+    if (state.page === "platform") { bindPlatform(); return; }
     if (state.page === "dashboard") { drawCharts(); bindDashboard(); return; }
     if (state.page === "sales" || state.page === "purchases") { bindInvoices(state.page); return; }
     if (state.page === "reports") { bindReports(); return; }
@@ -1052,28 +1132,36 @@
     var t = Store.totals();
     var low = db.products.filter(function (p) { return p.stock <= 5; });
     var recent = db.sales.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; }).slice(0, 6);
-    var html = '<div class="kpis">' +
-      kpiCard("🧾", money(t.sales), "إجمالي المبيعات") +
-      kpiCard("🛒", money(t.purchases), "إجمالي المشتريات") +
-      kpiCard("📦", db.products.length, "عدد المنتجات") +
-      kpiCard("⚠️", low.length, "منتجات منخفضة المخزون") +
-      kpiCard("👥", db.customers.length, "العملاء") +
-      kpiCard("🧑‍💼", db.employees.length, "الموظفون") +
-      kpiCard("🎓", db.students.length, "الطلاب") +
-      kpiCard("💰", money(t.net), "صافي الربح") + "</div>";
-    html += '<div class="row-flex">' +
-      '<div class="card"><h3>📈 مبيعات آخر 7 أيام</h3><canvas class="chart" id="chart-week"></canvas></div>' +
-      '<div class="card"><h3>📊 المبيعات والمشتريات شهرياً</h3><canvas class="chart" id="chart-month"></canvas></div></div>';
-    html += '<div class="row-flex"><div class="card"><h3>🧾 أحدث فواتير البيع</h3>' +
+    var kpis = [];
+    if (canAccess("sales")) kpis.push(kpiCard("🧾", money(t.sales), "إجمالي المبيعات"));
+    if (canAccess("purchases")) kpis.push(kpiCard("🛒", money(t.purchases), "إجمالي المشتريات"));
+    if (canAccess("products")) {
+      kpis.push(kpiCard("📦", db.products.length, "عدد المنتجات"));
+      kpis.push(kpiCard("⚠️", low.length, "منتجات منخفضة المخزون"));
+    }
+    if (canAccess("customers")) kpis.push(kpiCard("👥", db.customers.length, "العملاء"));
+    if (canAccess("employees")) kpis.push(kpiCard("🧑‍💼", db.employees.length, "الموظفون"));
+    if (canAccess("students")) kpis.push(kpiCard("🎓", db.students.length, "الطلاب"));
+    if (canAccess("teachers")) kpis.push(kpiCard("👩‍🏫", db.teachers.length, "المعلمون"));
+    if (canAccess("projects")) kpis.push(kpiCard("🗂️", db.projects.length, "المشاريع"));
+    if (canAccess("expenses") || canAccess("revenues")) kpis.push(kpiCard("💰", money(t.net), "صافي الربح"));
+    var html = '<div class="kpis">' + kpis.join("") + "</div>";
+    if (canAccess("sales")) {
+      html += '<div class="row-flex">' +
+        '<div class="card"><h3>📈 مبيعات آخر 7 أيام</h3><canvas class="chart" id="chart-week"></canvas></div>' +
+        '<div class="card"><h3>📊 المبيعات والمشتريات شهرياً</h3><canvas class="chart" id="chart-month"></canvas></div></div>';
+    }
+    html += '<div class="row-flex">' + (canAccess("sales") ? '<div class="card"><h3>🧾 أحدث فواتير البيع</h3>' +
       (recent.length ? '<div class="table-wrap"><table><thead><tr><th>الرقم</th><th>العميل</th><th>التاريخ</th><th>الإجمالي</th><th>الحالة</th></tr></thead><tbody>' +
         recent.map(function (s) {
           return "<tr><td><b>" + esc(s.number) + "</b></td><td>" + esc(nameOf("customers", s.customerId)) + "</td><td>" + esc(s.date) + "</td><td>" + money(s.total) + "</td><td>" + statusBadge(s.status) + "</td></tr>";
-        }).join("") + "</tbody></table></div>" : emptyHtml("لا توجد فواتير بعد")) + "</div>";
-    html += '<div class="card"><h3>⚠️ تنبيهات انخفاض المخزون</h3>' +
+        }).join("") + "</tbody></table></div>" : emptyHtml("لا توجد فواتير بعد")) + "</div>" : "");
+    if (canAccess("products")) html += '<div class="card"><h3>⚠️ تنبيهات انخفاض المخزون</h3>' +
       (low.length ? '<div class="list-simple">' + low.map(function (p) {
         return '<div class="list-item"><span><b>' + esc(p.name) + "</b><small>" + esc(nameOf("warehouses", p.warehouseId)) + '</small></span>' +
           badge("المتبقي " + p.stock, "b-danger") + "</div>";
-      }).join("") + "</div>" : emptyHtml("المخزون بحالة جيدة")) + "</div></div>";
+      }).join("") + "</div>" : emptyHtml("المخزون بحالة جيدة")) + "</div>";
+    html += "</div>";
     html += '<div class="card"><h3>🕘 آخر الأنشطة</h3><div class="list-simple">' +
       db.activity.slice(0, 8).map(function (a) {
         return '<div class="list-item"><span>' + esc(a.text) + "<small>" + esc(a.user) + '</small></span><span class="muted">' + esc(a.date) + "</span></div>";
@@ -1219,7 +1307,7 @@
           return '<option value="' + esc(o[0]) + '"' + (state.filter === String(o[0]) ? " selected" : "") + ">" + label + "</option>";
         }).join("") + "</select>";
     }
-    html += '<button class="btn btn-primary btn-auto" id="mod-add">➕ ' + (cfg.addLabel || ("إضافة " + cfg.singular)) + "</button></div>";
+    html += (canAction(key, "create") ? '<button class="btn btn-primary btn-auto" id="mod-add">➕ ' + (cfg.addLabel || ("إضافة " + cfg.singular)) + "</button>" : "") + "</div>";
     if (!rows.length) {
       html += emptyHtml("لا توجد بيانات مطابقة — أضف أول " + cfg.singular);
     } else {
@@ -1229,8 +1317,8 @@
         rows.map(function (r) {
           return "<tr>" + cfg.columns.map(function (c) { return "<td>" + c[1](r) + "</td>"; }).join("") +
             '<td><div class="actions">' + (["customers", "suppliers", "employees", "students", "teachers"].indexOf(key) >= 0 ? waBtnHtml(r.phone, r.name) : "") +
-            '<button class="btn btn-sm" data-edit="' + r.id + '">✏️ تعديل</button>' +
-            (canDelete() ? '<button class="btn btn-sm btn-danger" data-del="' + r.id + '">🗑️ حذف</button>' : "") +
+            (canAction(key, "edit") ? '<button class="btn btn-sm" data-edit="' + r.id + '">✏️ تعديل</button>' : "") +
+            (canDelete(key) ? '<button class="btn btn-sm btn-danger" data-del="' + r.id + '">🗑️ حذف</button>' : "") +
             "</div></td></tr>";
         }).join("") + "</tbody></table></div>";
       html += '<p class="muted mt">عدد السجلات: ' + rows.length + "</p>";
@@ -1255,7 +1343,8 @@
     });
     var filter = document.getElementById("mod-filter");
     if (filter) filter.addEventListener("change", function () { state.filter = filter.value; refreshContent(); });
-    document.getElementById("mod-add").addEventListener("click", function () { openForm(key, null); });
+    var addBtn = document.getElementById("mod-add");
+    if (addBtn) addBtn.addEventListener("click", function () { openForm(key, null); });
     document.querySelectorAll("[data-edit]").forEach(function (b) {
       b.addEventListener("click", function () { openForm(key, Store.byId(key, b.dataset.edit)); });
     });
@@ -1399,7 +1488,7 @@
       '<select id="mod-filter"><option value="">كل الحالات</option>' +
       '<option value="paid"' + (state.filter === "paid" ? " selected" : "") + '>مدفوعة</option>' +
       '<option value="pending"' + (state.filter === "pending" ? " selected" : "") + '>معلقة</option></select>' +
-      '<button class="btn btn-primary btn-auto" id="inv-add">➕ ' + (isSales ? "فاتورة بيع جديدة" : "فاتورة شراء جديدة") + "</button></div>";
+      (canAction(kind, "create") ? '<button class="btn btn-primary btn-auto" id="inv-add">➕ ' + (isSales ? "فاتورة بيع جديدة" : "فاتورة شراء جديدة") + "</button>" : "") + "</div>";
     if (!rows.length) html += emptyHtml("لا توجد فواتير مطابقة");
     else {
       html += '<div class="table-wrap"><table><thead><tr><th>الرقم</th><th>' + (isSales ? "العميل" : "المورد") +
@@ -1409,8 +1498,8 @@
             esc(isSales ? nameOf("customers", r.customerId) : nameOf("suppliers", r.supplierId)) + "</td><td>" + esc(r.date) +
             "</td><td>" + r.items.length + "</td><td><b>" + money(r.total) + "</b></td><td>" + statusBadge(r.status) +
             '</td><td><div class="actions"><button class="btn btn-sm" data-view="' + r.id + '">👁️ عرض</button>' +
-            '<button class="btn btn-sm" data-edit="' + r.id + '">✏️ تعديل</button>' +
-            (canDelete() ? '<button class="btn btn-sm btn-danger" data-del="' + r.id + '">🗑️ حذف</button>' : "") +
+            (canAction(kind, "edit") ? '<button class="btn btn-sm" data-edit="' + r.id + '">✏️ تعديل</button>' : "") +
+            (canDelete(kind) ? '<button class="btn btn-sm btn-danger" data-del="' + r.id + '">🗑️ حذف</button>' : "") +
             "</div></td></tr>";
         }).join("") + "</tbody></table></div>";
     }
@@ -1428,7 +1517,8 @@
     document.getElementById("mod-filter").addEventListener("change", function (e) {
       state.filter = e.target.value; refreshContent();
     });
-    document.getElementById("inv-add").addEventListener("click", function () { openInvoiceForm(kind, null); });
+    var invAdd = document.getElementById("inv-add");
+    if (invAdd) invAdd.addEventListener("click", function () { openInvoiceForm(kind, null); });
     document.querySelectorAll("[data-view]").forEach(function (b) {
       b.addEventListener("click", function () { viewInvoice(kind, Store.byId(kind, b.dataset.view)); });
     });
@@ -1897,17 +1987,228 @@
       });
     });
   }
+
+  var MODULE_LABELS = {
+    dashboard: "لوحة التحكم", products: "المنتجات", categories: "التصنيفات", warehouses: "المخازن",
+    stockMovements: "حركات المخزون", customers: "العملاء", sales: "فواتير البيع", suppliers: "الموردون",
+    purchases: "فواتير الشراء", employees: "الموظفون", departments: "الأقسام", attendance: "الحضور",
+    payroll: "الرواتب", tasks: "المهام", projects: "المشاريع", students: "الطلاب", teachers: "المعلمون",
+    classes: "الفصول", grades: "الدرجات", fees: "مدفوعات الرسوم", expenses: "المصروفات",
+    revenues: "الإيرادات", reports: "التقارير", users: "المستخدمون", settings: "الإعدادات", activity: "الأنشطة"
+  };
+  function platformHtml() {
+    var rows = companies.filter(function (c) { return rowMatches(c, state.search); });
+    var html = '<div class="kpis">' +
+      kpiCard("🏢", companies.length, "إجمالي الشركات") +
+      kpiCard("✅", companies.filter(function (c) { return c.subscriptionStatus === "active"; }).length, "شركات نشطة") +
+      kpiCard("🧪", companies.filter(function (c) { return c.subscriptionStatus === "trial"; }).length, "شركات تجريبية") +
+      kpiCard("⛔", companies.filter(function (c) { return c.subscriptionStatus === "suspended"; }).length, "شركات موقوفة") +
+      kpiCard("🔐", companies.reduce(function (a, c) { return a + ((c.stats && c.stats.users) || 0); }, 0), "إجمالي المستخدمين") +
+      "</div>";
+    html += '<div class="card"><div class="toolbar">' +
+      '<div class="grow"><input id="platform-search" placeholder="🔍 ابحث في الشركات..." value="' + esc(state.search) + '"></div>' +
+      '<button class="btn btn-primary btn-auto" id="company-add">➕ إضافة شركة</button></div>';
+    if (!rows.length) {
+      html += emptyHtml("لا توجد بيانات مطابقة — أضف أول شركة");
+    } else {
+      html += '<div class="table-wrap"><table><thead><tr><th>الشركة</th><th>النشاط</th><th>الباقة</th>' +
+        '<th>حالة الاشتراك</th><th>المستخدمون / المقاعد</th><th>انتهاء الاشتراك</th><th>إجراءات</th></tr></thead><tbody>' +
+        rows.map(function (c) {
+          var logo = c.logo ? '<span class="company-logo"><img src="' + c.logo + '" alt=""></span>'
+            : '<span class="company-logo" style="background:' + esc(c.primaryColor || "#14b8a6") + '">' + esc(c.name.charAt(0)) + "</span>";
+          return "<tr><td><div class=\"company-cell\">" + logo + "<span><b>" + esc(c.name) + "</b><small>" + esc(c.slug || "") + "</small></span></div></td>" +
+            "<td>" + statusBadge(c.activity) + "</td><td>" + statusBadge(c.plan) + "</td>" +
+            "<td>" + statusBadge(c.subscriptionStatus) + "</td>" +
+            "<td>" + ((c.stats && c.stats.users) || 0) + " / " + (c.seatLimit || 0) + "</td>" +
+            "<td>" + esc(c.subscriptionEndsAt || "—") + "</td>" +
+            '<td><div class="actions"><button class="btn btn-sm" data-company-edit="' + c.id + '">✏️ تعديل</button>' +
+            (c.subscriptionStatus === "suspended"
+              ? '<button class="btn btn-sm btn-accent" data-company-activate="' + c.id + '">تفعيل</button>'
+              : '<button class="btn btn-sm btn-danger" data-company-suspend="' + c.id + '">إيقاف</button>') +
+            '<button class="btn btn-sm btn-danger" data-company-del="' + c.id + '">🗑️ حذف</button>' +
+            "</div></td></tr>";
+        }).join("") + "</tbody></table></div>";
+      html += '<p class="muted mt">عدد السجلات: ' + rows.length + "</p>";
+    }
+    return html + "</div>";
+  }
+  function bindPlatform() {
+    var search = document.getElementById("platform-search");
+    if (search) search.addEventListener("input", function () {
+      state.search = search.value;
+      var pos = search.selectionStart;
+      refreshContent();
+      var again = document.getElementById("platform-search");
+      if (again) { again.focus(); again.setSelectionRange(pos, pos); }
+    });
+    var add = document.getElementById("company-add");
+    if (add) add.addEventListener("click", function () { openCompanyForm(null); });
+    document.querySelectorAll("[data-company-edit]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        openCompanyForm(companies.find(function (c) { return c.id === b.dataset.companyEdit; }));
+      });
+    });
+    document.querySelectorAll("[data-company-suspend]").forEach(function (b) {
+      b.addEventListener("click", function () { setCompanyStatus(b.dataset.companySuspend, "suspended"); });
+    });
+    document.querySelectorAll("[data-company-activate]").forEach(function (b) {
+      b.addEventListener("click", function () { setCompanyStatus(b.dataset.companyActivate, "active"); });
+    });
+    document.querySelectorAll("[data-company-del]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        confirmDeleteCompany(companies.find(function (c) { return c.id === b.dataset.companyDel; }));
+      });
+    });
+  }
+  function setCompanyStatus(id, status) {
+    window.ERP_API.updateCompany(id, { subscriptionStatus: status }).then(function () {
+      return reloadDb();
+    }).then(function () {
+      refreshContent();
+      toast(status === "suspended" ? "تم إيقاف الشركة" : "تم تفعيل الشركة");
+    }).catch(function (e) { toast(e.message, true); });
+  }
+  function confirmDeleteCompany(c) {
+    if (!c) return;
+    openModal(modalHead("حذف الشركة") +
+      "<p><b>" + esc(c.name) + "</b></p><p>سيتم حذف الشركة وكل بياناتها ومستخدميها نهائياً. هل أنت متأكد؟</p>" +
+      '<div class="modal-foot"><button class="btn btn-danger" id="confirm-company-del">🗑️ نعم، احذف</button>' +
+      '<button class="btn" data-close>إلغاء</button></div>');
+    document.querySelectorAll("[data-close]").forEach(function (b) { b.addEventListener("click", closeModal); });
+    document.getElementById("confirm-company-del").addEventListener("click", function () {
+      window.ERP_API.deleteCompany(c.id).then(function () {
+        return reloadDb();
+      }).then(function () {
+        closeModal();
+        refreshContent();
+        toast("تم حذف الشركة بنجاح");
+      }).catch(function (e) { toast(e.message, true); });
+    });
+  }
+  function openCompanyForm(c) {
+    var isNew = !c;
+    var enabled = c && c.enabledModules ? c.enabledModules : [];
+    var moduleChecks = Object.keys(MODULE_LABELS).map(function (m) {
+      return '<label class="check-item"><input type="checkbox" name="enabledModules" value="' + m + '"' +
+        (!isNew && enabled.indexOf(m) >= 0 ? " checked" : "") + "> " + MODULE_LABELS[m] + "</label>";
+    }).join("");
+    var logoData = c && c.logo ? c.logo : "";
+    openModal(modalHead(isNew ? "إضافة شركة" : "تعديل شركة") +
+      '<div class="err" id="form-err"></div><form id="company-form"><div class="form-flex">' +
+      '<div class="field"><label>اسم الشركة *</label><input name="name" required value="' + esc(c ? c.name : "") + '"></div>' +
+      '<div class="field"><label>رابط الشركة (slug)</label><input name="slug" value="' + esc(c ? c.slug || "" : "") + '" placeholder="my-company"></div>' +
+      '<div class="field"><label>النشاط</label><select name="activity">' +
+      [["trade", "تجارة"], ["services", "خدمات"], ["school", "مدرسة"], ["all", "كل الأنشطة"]].map(function (o) {
+        return '<option value="' + o[0] + '"' + (c && c.activity === o[0] ? " selected" : "") + ">" + o[1] + "</option>";
+      }).join("") + "</select></div>" +
+      '<div class="field"><label>الباقة</label><select name="plan">' +
+      [["free", "مجانية"], ["basic", "أساسية"], ["pro", "احترافية"], ["enterprise", "مؤسسات"]].map(function (o) {
+        return '<option value="' + o[0] + '"' + (c && c.plan === o[0] ? " selected" : "") + ">" + o[1] + "</option>";
+      }).join("") + "</select></div>" +
+      '<div class="field"><label>حد المقاعد</label><input type="number" name="seatLimit" min="1" value="' + (c ? c.seatLimit || 10 : 10) + '"></div>' +
+      '<div class="field"><label>حالة الاشتراك</label><select name="subscriptionStatus">' +
+      [["trial", "تجريبي"], ["active", "نشط"], ["suspended", "موقوف"], ["expired", "منتهي"]].map(function (o) {
+        return '<option value="' + o[0] + '"' + (c && c.subscriptionStatus === o[0] ? " selected" : "") + ">" + o[1] + "</option>";
+      }).join("") + "</select></div>" +
+      '<div class="field"><label>انتهاء الاشتراك</label><input type="date" name="subscriptionEndsAt" value="' + esc(c ? c.subscriptionEndsAt || "" : "") + '"></div>' +
+      '<div class="field"><label>العملة</label><input name="currency" value="' + esc(c ? c.currency || "EGP" : "EGP") + '"></div>' +
+      '<div class="field"><label>اللون الأساسي</label><input type="color" name="primaryColor" value="' + esc(c && c.primaryColor ? c.primaryColor : "#14b8a6") + '"></div>' +
+      '<div class="field"><label>بريد الشركة</label><input type="email" name="email" value="' + esc(c ? c.email || "" : "") + '"></div>' +
+      '<div class="field"><label>هاتف الشركة</label><input name="phone" value="' + esc(c ? c.phone || "" : "") + '"></div>' +
+      '<div class="field"><label>العنوان</label><input name="address" value="' + esc(c ? c.address || "" : "") + '"></div>' +
+      '<div class="field full"><label>شعار الشركة</label><div class="profile-photo-row"><span id="company-logo-preview">' +
+      (logoData ? '<span class="company-logo company-logo-lg"><img src="' + logoData + '" alt=""></span>' : '<span class="company-logo company-logo-lg">ERP</span>') +
+      '</span><div><label class="btn btn-sm" style="margin:0">اختيار شعار<input type="file" id="company-logo" accept="image/*" hidden></label> ' +
+      '<button type="button" class="btn btn-sm btn-danger" id="company-logo-remove">إزالة الشعار</button></div></div></div>' +
+      '<div class="field full"><label>الموديولات المفعلة</label><div class="check-flex">' + moduleChecks + "</div></div>" +
+      (isNew
+        ? '<div class="field"><label>اسم مدير الشركة</label><input name="adminName" required></div>' +
+          '<div class="field"><label>بريد مدير الشركة *</label><input type="email" name="adminEmail" required></div>' +
+          '<div class="field"><label>كلمة مرور مدير الشركة *</label><input type="password" name="adminPassword" required></div>'
+        : "") +
+      '</div><div class="modal-foot"><button type="submit" class="btn btn-primary">💾 حفظ</button>' +
+      '<button type="button" class="btn" data-close>إلغاء</button></div></form>', true);
+    document.querySelectorAll("[data-close]").forEach(function (b) { b.addEventListener("click", closeModal); });
+    var logoInput = document.getElementById("company-logo");
+    logoInput.addEventListener("change", function () {
+      var file = logoInput.files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        var img = new Image();
+        img.onload = function () {
+          var canvas = document.createElement("canvas");
+          canvas.width = 256; canvas.height = 256;
+          var ctx = canvas.getContext("2d");
+          var side = Math.min(img.width, img.height);
+          ctx.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 256, 256);
+          logoData = canvas.toDataURL("image/jpeg", 0.82);
+          document.getElementById("company-logo-preview").innerHTML =
+            '<span class="company-logo company-logo-lg"><img src="' + logoData + '" alt=""></span>';
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+    document.getElementById("company-logo-remove").addEventListener("click", function () {
+      logoData = "";
+      document.getElementById("company-logo-preview").innerHTML = '<span class="company-logo company-logo-lg">ERP</span>';
+    });
+    document.getElementById("company-form").addEventListener("submit", function (e) {
+      e.preventDefault();
+      var form = e.target;
+      var checked = Array.prototype.slice.call(form.querySelectorAll('[name="enabledModules"]:checked'))
+        .map(function (input) { return input.value; });
+      var payload = {
+        name: form.name.value.trim(), slug: form.slug.value.trim(), activity: form.activity.value,
+        plan: form.plan.value, seatLimit: Number(form.seatLimit.value) || 10,
+        subscriptionStatus: form.subscriptionStatus.value, subscriptionEndsAt: form.subscriptionEndsAt.value,
+        currency: form.currency.value.trim() || "EGP", primaryColor: form.primaryColor.value,
+        email: form.email.value.trim(), phone: form.phone.value.trim(), address: form.address.value.trim(),
+        logo: logoData
+      };
+      if (checked.length) payload.enabledModules = checked;
+      if (isNew) {
+        payload.adminName = form.adminName.value.trim();
+        payload.adminEmail = form.adminEmail.value.trim();
+        payload.adminPassword = form.adminPassword.value;
+      }
+      var promise = isNew ? window.ERP_API.createCompany(payload) : window.ERP_API.updateCompany(c.id, payload);
+      promise.then(function () {
+        return reloadDb();
+      }).then(function () {
+        closeModal();
+        refreshContent();
+        toast("تم حفظ الشركة بنجاح ✅");
+      }).catch(function (err) {
+        var box = document.getElementById("form-err");
+        if (box) { box.textContent = err.message; box.classList.add("show"); }
+        toast(err.message, true);
+      });
+    });
+  }
   function settingsHtml() {
     var s = db.settings;
+    var logoData = s.logo || (company && company.logo) || "";
     return '<div class="row-flex"><div class="card"><h3>⚙️ إعدادات الشركة</h3>' +
+      '<p class="muted">بيانات الشركة والبراند</p>' +
+      (company ? '<p class="muted">' + statusBadge(company.activity) + " " + statusBadge(company.plan) + " " +
+        statusBadge(company.subscriptionStatus) + " • " + ((company.stats && company.stats.users) || db.users.length) +
+        " / " + (company.seatLimit || 0) + " " + t("المقاعد") + "</p>" : "") +
+      '<p class="muted">النشاط والباقة والاشتراك يديرها مالك المنصة</p>' +
       '<form id="settings-form"><div class="form-flex">' +
       '<div class="field full"><label>اسم الشركة</label><input name="companyName" value="' + esc(s.companyName) + '" required></div>' +
       '<div class="field"><label>العملة</label><input name="currency" value="' + esc(s.currency) + '" required></div>' +
       '<div class="field"><label>نسبة الضريبة الافتراضية %</label><input type="number" name="taxRate" min="0" step="any" value="' + s.taxRate + '"></div>' +
       '<div class="field"><label>رقم واتساب الشركة</label><input name="whatsapp" value="' + esc(s.whatsapp || "") + '" placeholder="+201234567890"></div>' +
+      '<div class="field"><label>اللون الأساسي</label><input type="color" name="primaryColor" value="' + esc(s.primaryColor || "#14b8a6") + '"></div>' +
       '<div class="field"><label>المظهر</label><select name="theme">' +
       '<option value="dark"' + (s.theme === "dark" ? " selected" : "") + '>داكن 🌙</option>' +
       '<option value="light"' + (s.theme === "light" ? " selected" : "") + '>فاتح ☀️</option></select></div>' +
+      '<div class="field full"><label>شعار الشركة</label><div class="profile-photo-row"><span id="settings-logo-preview">' +
+      (logoData ? '<span class="company-logo company-logo-lg"><img src="' + logoData + '" alt=""></span>' : '<span class="company-logo company-logo-lg">' + esc(s.companyName.charAt(0)) + "</span>") +
+      '</span><div><label class="btn btn-sm" style="margin:0">اختيار شعار<input type="file" id="settings-logo" accept="image/*" hidden></label> ' +
+      '<button type="button" class="btn btn-sm btn-danger" id="settings-logo-remove">إزالة الشعار</button></div></div></div>' +
       '</div><div class="modal-foot"><button type="submit" class="btn btn-primary">💾 حفظ الإعدادات</button></div></form></div>' +
       '<div class="card"><h3>🗄️ البيانات والنسخ الاحتياطي</h3>' +
       '<div class="list-simple">' +
@@ -1920,6 +2221,33 @@
       "</div></div></div>";
   }
   function bindSettings() {
+    var logoData = db.settings.logo || (company && company.logo) || "";
+    var logoInput = document.getElementById("settings-logo");
+    if (logoInput) logoInput.addEventListener("change", function () {
+      var file = logoInput.files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        var img = new Image();
+        img.onload = function () {
+          var canvas = document.createElement("canvas");
+          canvas.width = 256; canvas.height = 256;
+          var ctx = canvas.getContext("2d");
+          var side = Math.min(img.width, img.height);
+          ctx.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 256, 256);
+          logoData = canvas.toDataURL("image/jpeg", 0.82);
+          document.getElementById("settings-logo-preview").innerHTML =
+            '<span class="company-logo company-logo-lg"><img src="' + logoData + '" alt=""></span>';
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+    var logoRemove = document.getElementById("settings-logo-remove");
+    if (logoRemove) logoRemove.addEventListener("click", function () {
+      logoData = "";
+      document.getElementById("settings-logo-preview").innerHTML = '<span class="company-logo company-logo-lg">ERP</span>';
+    });
     document.getElementById("settings-form").addEventListener("submit", function (e) {
       e.preventDefault();
       var form = e.target;
@@ -1928,6 +2256,8 @@
       db.settings.taxRate = Number(form.taxRate.value) || 0;
       db.settings.theme = form.theme.value;
       db.settings.whatsapp = form.whatsapp.value.trim();
+      db.settings.primaryColor = form.primaryColor.value;
+      db.settings.logo = logoData;
       window.ERP_API.saveSettings(db.settings).then(function () {
         return reloadDb();
       }).then(function () {
@@ -2000,6 +2330,9 @@
     }
     return window.ERP_API.me().then(function (data) {
       session = { user: data.user };
+      company = data.company || null;
+      permissions = data.permissions || {};
+      state.page = data.user.role === "superadmin" ? "platform" : "dashboard";
       return reloadDb();
     }).then(function () {
       booting = false;

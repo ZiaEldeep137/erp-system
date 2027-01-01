@@ -6,7 +6,7 @@ All responses are JSON. Errors return `{ "error": "message" }` with a matching H
 
 ## Authentication
 
-Login returns a JWT valid for 7 days. Send it on every protected request:
+Multi-tenant: the JWT carries `userId + companyId + role` (superadmin has no company). Every query is scoped by the token `companyId` — a client-sent `companyId` is always ignored, and cross-tenant records return `404`. Login returns a JWT valid for 7 days. Send it on every protected request:
 
 ```
 Authorization: Bearer <token>
@@ -23,15 +23,17 @@ Response `200`:
 ```json
 {
   "token": "eyJhbGciOi...",
-  "user": { "id": "u-admin", "name": "أحمد الشاذلي", "email": "admin@erp.local", "role": "admin", "phone": "", "avatar": "", "title": "مدير النظام", "department": "الإدارة" }
+  "user": { "id": "u-admin", "companyId": "comp-trade", "name": "أحمد الشاذلي", "email": "admin@erp.local", "role": "admin", "phone": "", "avatar": "", "title": "مدير الشركة", "department": "الإدارة" },
+  "company": { "id": "comp-trade", "name": "شركة النور التجارية", "slug": "alnoor-trade", "activity": "trade", "enabledModules": ["dashboard", "products"], "plan": "pro", "seatLimit": 25, "subscriptionStatus": "active", "primaryColor": "#14b8a6", "logo": "", "currency": "EGP" },
+  "permissions": { "products": ["view", "create", "edit", "delete"] }
 }
 ```
 
-Wrong credentials return `401`.
+Wrong credentials return `401`. If the company subscription is `suspended` or `expired` (or past `subscriptionEndsAt`), login and every authenticated request return `403` with `{ "code": "company_blocked", "error": "تم إيقاف اشتراك شركتك مؤقتاً... / Your company subscription is suspended..." }` — the superadmin is exempt.
 
 ### GET /api/auth/me
 
-Returns `{ "user": { ... } }` for the token owner, including profile fields `phone`, `avatar`, `title`, `department`. Password hashes and reset-token fields are never returned.
+Returns `{ "user": { ... }, "company": { ... } | null, "permissions": { module: [actions] } }` for the token owner, including profile fields `phone`, `avatar`, `title`, `department`. Password hashes and reset-token fields are never returned.
 
 ### PUT /api/auth/profile
 
@@ -65,17 +67,21 @@ Returns `{ "ok": true, "database": "connected", "name": "erp-system" }`, or `503
 
 ### GET /api/public/settings
 
-Returns company settings (name, currency, tax rate, theme, WhatsApp number) for the login screen. No auth required.
+Returns generic platform settings for the login screen. No auth required. Per-company branding is returned by login/bootstrap.
 
 ## Bootstrap
 
 ### GET /api/bootstrap
 
-Auth required. Returns settings plus every collection in one response, which the frontend uses as its in-memory cache:
+Auth required. Company users get their own company settings/branding plus only the collections they may view (enabled module + role permission), all scoped to their `companyId`. The superadmin gets `company: null`, the `companies` list with per-company stats, and empty business collections. Response shape for a company user:
 
 ```json
 {
-  "settings": { "companyName": "...", "currency": "EGP", "taxRate": 14, "theme": "dark" },
+  "user": { "id": "u-admin", "companyId": "comp-trade", "role": "admin" },
+  "company": { "id": "comp-trade", "name": "شركة النور التجارية", "activity": "trade", "enabledModules": [] },
+  "companies": [ { "id": "comp-trade" } ],
+  "permissions": { "products": ["view", "create", "edit", "delete"] },
+  "settings": { "companyName": "...", "currency": "EGP", "taxRate": 14, "theme": "dark", "logo": "", "primaryColor": "#14b8a6" },
   "users": [], "categories": [], "warehouses": [], "products": [],
   "stockMovements": [], "customers": [], "sales": [], "suppliers": [],
   "purchases": [], "departments": [], "employees": [], "attendance": [],
@@ -85,7 +91,7 @@ Auth required. Returns settings plus every collection in one response, which the
 }
 ```
 
-Non-admin users receive only their own record in `users`.
+Only the company admin receives the full `users` list (own company only); everyone else receives only their own record.
 
 ## Generic CRUD
 
@@ -97,11 +103,13 @@ Collections: `users`, `categories`, `warehouses`, `products`, `stockMovements`, 
 | GET | `/api/:collection/:id` | One record, `404` if missing |
 | POST | `/api/:collection` | Create. Client may send `id`; otherwise server generates one |
 | PUT/PATCH | `/api/:collection/:id` | Update (merged with existing record) |
-| DELETE | `/api/:collection/:id` | Admin/manager only |
+| DELETE | `/api/:collection/:id` | Requires `delete` permission for that module |
 
 Rules enforced server-side:
 
-- `users` collection is admin only. Passwords are bcrypt-hashed, never returned. Creating a user requires `email` + `password`; updating with an empty/absent password keeps the old one. Duplicate emails return `409`. Deleting your own account returns `400`.
+- **Tenant isolation:** list/get/update/delete are always filtered by the token `companyId`; creating forces `companyId` from the token. Referenced records (category, warehouse, customer, supplier, invoice item products, department, employee, project, class, student) must belong to the same company or the request returns `400`. The superadmin cannot use company CRUD (`403`).
+- **Permissions:** each route checks the role x module matrix below plus the company `enabledModules`; missing permission or disabled module returns `403`. `activity` is append-only for every company role.
+- `users` collection is company-admin only and scoped to the admin's company. Roles: `admin`, `manager`, `hr`, `accountant`, `sales`, `warehouse`, `teacher`, `employee` (`superadmin` can never be created here). Seat limit is enforced (`403` when full). Passwords are bcrypt-hashed, never returned. Creating a user requires `email` + `password`; updating with an empty/absent password keeps the old one. Duplicate emails return `409` (emails are unique across the whole platform). Deleting your own account returns `400`.
 - Sales invoices: creating decrements product stock, writes `stockMovements`, and adds the pending total to the customer `balance`. Updating reverses the old invoice then applies the new one. Deleting reverses it. Totals (`subtotal`, `tax`, `total`) are recomputed on the server from `items`, `discount`, `taxRate`.
 - Purchase invoices: same, but stock increases and the supplier `balance` tracks pending amounts.
 - Manual `stockMovements` create/update/delete adjusts product stock by `qty`.
@@ -126,24 +134,58 @@ curl -X POST https://erp-system-backend-bay.vercel.app/api/sales \
   -d '{"number":"INV-2001","customerId":"cus-1023","date":"2027-01-01","discount":0,"taxRate":14,"status":"pending","items":[{"productId":"prd-1009","name":"لابتوب HP","qty":1,"price":28500}]}'
 ```
 
+## Platform (superadmin only)
+
+All `/api/platform/*` routes return `403` for company users.
+
+| Method | Endpoint | Notes |
+| --- | --- | --- |
+| GET | `/api/platform/companies` | All companies with `stats` (users, products, customers, employees, students, sales) |
+| GET | `/api/platform/stats` | Totals: companies, active/trial/suspended, users, counts by activity and plan, per-company rows |
+| POST | `/api/platform/companies` | Create company + its admin in one step. Body: `name`, `slug` (auto from name if omitted, unique), `activity` (`trade`/`services`/`school`/`all`), `enabledModules` (defaults by activity), `plan` (`free`/`basic`/`pro`/`enterprise`), `seatLimit`, `subscriptionStatus` (`trial`/`active`/`suspended`/`expired`), `subscriptionEndsAt`, `currency`, `phone`, `email`, `address`, `primaryColor`, `logo` (data URL, capped), `adminName`, `adminEmail`, `adminPassword` |
+| PUT/PATCH | `/api/platform/companies/:id` | Update any company field incl. plan/seats/status/expiry/modules/branding; settings branding stays in sync |
+| DELETE | `/api/platform/companies/:id` | Deletes the company with all its data, users, and settings |
+
+## Roles & permission matrix
+
+`CRUD` = view/create/edit/delete, `V` = view, `VCE` = view/create/edit, `—` = no access. On top of the matrix, the company's `enabledModules` (by activity) must include the module.
+
+| Module | Admin | Manager | HR | Accountant | Sales | Warehouse | Teacher | Employee |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| dashboard | CRUD | CRUD | V | V | V | V | V | V |
+| products / categories / warehouses | CRUD | CRUD | — | V | V | CRUD | — | V (products) |
+| stockMovements | CRUD | CRUD | — | V | — | CRUD | — | — |
+| customers / sales | CRUD | CRUD | — | CRUD | VCE | V (sales) | — | V |
+| suppliers / purchases | CRUD | CRUD | — | CRUD | — | V | — | — |
+| employees / departments / attendance / payroll | CRUD | CRUD | CRUD | — | — | — | VCE (attendance) | V (attendance) |
+| tasks | CRUD | CRUD | CRUD | — | VCE | CRUD | VCE | VCE |
+| projects | CRUD | CRUD | V | — | — | — | — | — |
+| students / teachers / classes | CRUD | CRUD | — | — | — | — | V | — |
+| grades / fees | CRUD | CRUD | — | V (fees) | — | — | VCE | — |
+| expenses / revenues / reports | CRUD | CRUD | — | CRUD | — | — | — | — |
+| users / settings | CRUD | — | — | — | — | — | — | — |
+| activity | CRUD | CRUD | CRUD | CRUD | VCE | CRUD | VCE | VCE |
+
+The superadmin has `platform` CRUD + dashboard only, and no access to any company's business data through the API.
+
 ## Dashboard and reports
 
 ### GET /api/dashboard
 
-Auth required. Totals for sales, purchases, expenses, revenues, fees, income, outgo, net profit, inventory value, payroll net, and counts (products, customers, employees, students, low stock).
+Auth required. Company-scoped totals for sales, purchases, expenses, revenues, fees, income, outgo, net profit, inventory value, payroll net, and counts (products, customers, employees, students, low stock). For the superadmin it returns the platform summary instead.
 
 ### GET /api/reports/summary?from=YYYY-MM-DD&to=YYYY-MM-DD
 
-Auth required. Date-filtered sales/purchases/expenses/revenues/fees, profit, inventory value and low-stock list, payroll net, attendance counts, and school fees/average grade. Add `&format=csv` to download a CSV summary.
+Auth required, `reports` view permission (admin/manager/accountant). Company-scoped date-filtered sales/purchases/expenses/revenues/fees, profit, inventory value and low-stock list, payroll net, attendance counts, and school fees/average grade. Add `&format=csv` to download a CSV summary.
 
 ## Settings and admin
 
 | Method | Endpoint | Notes |
 | --- | --- | --- |
-| PUT | `/api/settings` | Admin only. Body: `companyName`, `currency`, `taxRate`, `theme` |
-| POST | `/api/admin/reset` | Admin only. Deletes all data and reseeds the Arabic demo dataset |
-| POST | `/api/admin/import` | Admin only. Replaces all data with a backup JSON exported from Settings. User passwords are preserved by email when present in the backup export flow; imported users without a password keep their existing hash, new users get `password123` |
+| PUT | `/api/settings` | Company admin only, own company. Body: `companyName`, `currency`, `taxRate`, `theme`, `whatsapp`, `logo`, `primaryColor`; name/logo/color/currency sync back to the company record |
+| POST | `/api/admin/reset` | Company admin only. Deletes only own-company business data and reseeds that company's demo dataset; users and other companies untouched |
+| POST | `/api/admin/import` | Company admin only. Replaces only own-company data with a backup JSON; every imported record is forced into the caller's company, superadmin users are skipped, emails clashing with other companies are skipped, seat limit enforced. Imported users without a password keep their existing hash, new users get `password123` |
 
 ## Status codes
 
-`200` ok, `201` created, `400` bad request, `401` missing/invalid token or credentials, `403` role not allowed, `404` unknown collection/record, `409` duplicate email, `503` database unavailable.
+`200` ok, `201` created, `400` bad request / cross-tenant reference, `401` missing/invalid token or credentials, `403` role/module not allowed, seat limit reached, or company suspended/expired (`code: "company_blocked"`), `404` unknown collection/record or another company's record, `409` duplicate email/slug/id, `503` database unavailable.

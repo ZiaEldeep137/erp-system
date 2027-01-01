@@ -6,7 +6,8 @@ const jwt = require("jsonwebtoken");
 const crypto = require("crypto");
 const nodemailer = require("nodemailer");
 const { models, COLLECTIONS } = require("./models");
-const { seedIfEmpty, resetDatabase, importDatabase } = require("./seed");
+const { seedIfEmpty, resetCompanyData, importCompanyData } = require("./seed");
+const { MODULES, ACTIVITY_MODULES, COMPANY_ROLES, can, permissionsFor } = require("./permissions");
 
 const app = express();
 const JWT_SECRET = process.env.JWT_SECRET || "dev-secret-change-me";
@@ -46,10 +47,34 @@ async function requireDb(req, res, next) {
 
 function publicUser(user) {
   return {
-    id: user._id, name: user.name, email: user.email, role: user.role,
-    phone: user.phone || "", avatar: user.avatar || "",
+    id: user._id, companyId: user.companyId || "", name: user.name, email: user.email,
+    role: user.role, phone: user.phone || "", avatar: user.avatar || "",
     title: user.title || "", department: user.department || ""
   };
+}
+
+function publicCompany(company) {
+  if (!company) return null;
+  const c = company.toJSON ? company.toJSON() : { ...company, id: company._id };
+  delete c._id;
+  c.enabledModules = c.enabledModules && c.enabledModules.length
+    ? c.enabledModules
+    : (ACTIVITY_MODULES[c.activity] || ACTIVITY_MODULES.all);
+  return c;
+}
+
+function companyBlocked(company) {
+  if (!company) return "Company not found";
+  if (company.subscriptionStatus === "suspended") {
+    return "تم إيقاف اشتراك شركتك مؤقتاً، تواصل مع إدارة المنصة / Your company subscription is suspended, contact the platform admin";
+  }
+  if (company.subscriptionStatus === "expired") {
+    return "انتهى اشتراك شركتك، تواصل مع إدارة المنصة للتجديد / Your company subscription has expired, contact the platform admin to renew";
+  }
+  if (company.subscriptionEndsAt && company.subscriptionEndsAt < new Date().toISOString().slice(0, 10)) {
+    return "انتهى اشتراك شركتك، تواصل مع إدارة المنصة للتجديد / Your company subscription has expired, contact the platform admin to renew";
+  }
+  return "";
 }
 
 function callMeBotAlert(text) {
@@ -79,21 +104,45 @@ async function sendResetEmail(email, link) {
   return true;
 }
 
-function auth(req, res, next) {
+async function auth(req, res, next) {
   const header = req.headers.authorization || "";
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
   if (!token) return res.status(401).json({ error: "Missing token" });
+  let payload;
   try {
-    req.user = jwt.verify(token, JWT_SECRET);
-    next();
+    payload = jwt.verify(token, JWT_SECRET);
   } catch (err) {
     return res.status(401).json({ error: "Invalid or expired token" });
   }
+  const user = await models.users.findById(payload.id).lean();
+  if (!user) return res.status(401).json({ error: "User no longer exists" });
+  req.user = publicUser(user);
+  req.company = null;
+  if (user.role !== "superadmin") {
+    const company = await models.companies.findById(user.companyId).lean();
+    const blocked = companyBlocked(company);
+    if (blocked) return res.status(403).json({ error: blocked, code: "company_blocked" });
+    req.company = publicCompany(company);
+  }
+  next();
 }
 
 function requireRole(roles) {
   return function (req, res, next) {
     if (!roles.includes(req.user.role)) return res.status(403).json({ error: "Forbidden for role " + req.user.role });
+    next();
+  };
+}
+
+function requirePermission(module, action) {
+  return function (req, res, next) {
+    if (!can(req.user.role, module, action)) {
+      return res.status(403).json({ error: "Forbidden: role " + req.user.role + " cannot " + action + " " + module });
+    }
+    if (req.company && module !== "dashboard" && module !== "activity" &&
+        !(req.company.enabledModules || []).includes(module)) {
+      return res.status(403).json({ error: "Module " + module + " is not enabled for your company" });
+    }
     next();
   };
 }
@@ -105,6 +154,7 @@ function newId(collection) {
 function cleanBody(collection, body) {
   const doc = { ...(body || {}) };
   delete doc._id;
+  delete doc.companyId;
   delete doc.createdAt;
   delete doc.updatedAt;
   delete doc.resetTokenHash;
@@ -116,11 +166,22 @@ function cleanBody(collection, body) {
   return doc;
 }
 
-async function getSettings() {
-  const doc = await models.settings.findById("settings").lean();
-  if (!doc) return { companyName: "شركة الأفق لإدارة الأعمال", currency: "EGP", taxRate: 14, theme: "dark", whatsapp: "" };
+async function getSettings(companyId) {
+  if (!companyId) {
+    return { companyName: "منصة ERP لإدارة الشركات", currency: "EGP", taxRate: 14, theme: "dark", whatsapp: "", logo: "", primaryColor: "#14b8a6" };
+  }
+  const company = await models.companies.findById(companyId).lean();
+  const doc = await models.settings.findOne({ companyId }).lean();
+  const base = {
+    companyName: company ? company.name : "شركة",
+    currency: company && company.currency ? company.currency : "EGP",
+    taxRate: 14, theme: "dark", whatsapp: company ? company.phone || "" : "",
+    logo: company ? company.logo || "" : "",
+    primaryColor: company ? company.primaryColor || "#14b8a6" : "#14b8a6"
+  };
+  if (!doc) return { ...base, companyId };
   const { _id, createdAt, updatedAt, ...settings } = doc;
-  return settings;
+  return { ...base, ...settings, companyId };
 }
 
 app.get("/api/health", async (req, res) => {
@@ -136,7 +197,7 @@ app.get("/api/health", async (req, res) => {
 });
 
 app.get("/api/public/settings", requireDb, async (req, res) => {
-  res.json({ settings: await getSettings() });
+  res.json({ settings: await getSettings("") });
 });
 
 app.post("/api/auth/login", requireDb, async (req, res) => {
@@ -146,15 +207,20 @@ app.post("/api/auth/login", requireDb, async (req, res) => {
   if (!user || !(await bcrypt.compare(password, user.passwordHash || ""))) {
     return res.status(401).json({ error: "Invalid email or password" });
   }
+  let company = null;
+  if (user.role !== "superadmin") {
+    const companyDoc = await models.companies.findById(user.companyId).lean();
+    const blocked = companyBlocked(companyDoc);
+    if (blocked) return res.status(403).json({ error: blocked, code: "company_blocked" });
+    company = publicCompany(companyDoc);
+  }
   const payload = publicUser(user);
   const token = jwt.sign(payload, JWT_SECRET, { expiresIn: "7d" });
-  res.json({ token, user: payload });
+  res.json({ token, user: payload, company, permissions: permissionsFor(user.role) });
 });
 
 app.get("/api/auth/me", requireDb, auth, async (req, res) => {
-  const user = await models.users.findById(req.user.id).lean();
-  if (!user) return res.status(401).json({ error: "User no longer exists" });
-  res.json({ user: publicUser(user) });
+  res.json({ user: req.user, company: req.company, permissions: permissionsFor(req.user.role) });
 });
 
 app.put("/api/auth/profile", requireDb, auth, async (req, res) => {
@@ -182,7 +248,7 @@ app.put("/api/auth/profile", requireDb, auth, async (req, res) => {
     user.avatar = avatar;
   }
   await user.save();
-  res.json({ user: publicUser(user.toObject()) });
+  res.json({ user: publicUser(user.toObject()), company: req.company });
 });
 
 app.post("/api/auth/change-password", requireDb, auth, async (req, res) => {
@@ -240,52 +306,232 @@ app.post("/api/auth/reset-password", requireDb, async (req, res) => {
   res.json({ ok: true, message: "Password reset successfully" });
 });
 
-app.get("/api/bootstrap", requireDb, auth, async (req, res) => {
-  const data = { settings: await getSettings() };
+async function companyStats(company) {
+  const id = company._id || company.id;
+  const [users, products, customers, employees, students, sales] = await Promise.all([
+    models.users.countDocuments({ companyId: id }),
+    models.products.countDocuments({ companyId: id }),
+    models.customers.countDocuments({ companyId: id }),
+    models.employees.countDocuments({ companyId: id }),
+    models.students.countDocuments({ companyId: id }),
+    models.sales.countDocuments({ companyId: id })
+  ]);
+  return { ...publicCompany(company), stats: { users, products, customers, employees, students, sales } };
+}
+
+app.get("/api/platform/companies", requireDb, auth, requireRole(["superadmin"]), async (req, res) => {
+  const companies = await models.companies.find({}).sort({ createdAt: 1 }).lean();
+  const rows = [];
+  for (const company of companies) rows.push(await companyStats(company));
+  res.json(rows);
+});
+
+app.get("/api/platform/stats", requireDb, auth, requireRole(["superadmin"]), async (req, res) => {
+  const companies = await models.companies.find({}).lean();
+  const rows = [];
+  for (const company of companies) rows.push(await companyStats(company));
+  res.json({
+    companies: rows.length,
+    active: rows.filter((c) => c.subscriptionStatus === "active").length,
+    trial: rows.filter((c) => c.subscriptionStatus === "trial").length,
+    suspended: rows.filter((c) => c.subscriptionStatus === "suspended").length,
+    users: rows.reduce((a, c) => a + c.stats.users, 0),
+    byActivity: rows.reduce((acc, c) => { acc[c.activity] = (acc[c.activity] || 0) + 1; return acc; }, {}),
+    byPlan: rows.reduce((acc, c) => { acc[c.plan] = (acc[c.plan] || 0) + 1; return acc; }, {}),
+    rows
+  });
+});
+
+function cleanCompanyBody(body, existing) {
+  const doc = { ...(body || {}) };
+  delete doc._id;
+  delete doc.id;
+  delete doc.stats;
+  delete doc.adminName;
+  delete doc.adminEmail;
+  delete doc.adminPassword;
+  if (doc.name !== undefined) doc.name = String(doc.name || "").trim();
+  if (doc.slug !== undefined) {
+    doc.slug = String(doc.slug || "").trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "");
+  }
+  if (!doc.slug && doc.name && !existing) {
+    doc.slug = "company-" + Date.now().toString(36);
+  }
+  if (doc.activity && !ACTIVITY_MODULES[doc.activity]) doc.activity = "all";
+  if (!Array.isArray(doc.enabledModules) || !doc.enabledModules.length) {
+    if (!existing || doc.activity) doc.enabledModules = ACTIVITY_MODULES[doc.activity || (existing && existing.activity) || "all"];
+  } else {
+    doc.enabledModules = doc.enabledModules.filter((m) => MODULES.includes(m) && m !== "platform");
+    if (!doc.enabledModules.includes("dashboard")) doc.enabledModules.unshift("dashboard");
+  }
+  if (doc.plan && !["free", "basic", "pro", "enterprise"].includes(doc.plan)) doc.plan = "basic";
+  if (doc.subscriptionStatus && !["active", "trial", "suspended", "expired"].includes(doc.subscriptionStatus)) {
+    doc.subscriptionStatus = "active";
+  }
+  if (doc.seatLimit !== undefined) doc.seatLimit = Math.max(1, Number(doc.seatLimit) || 10);
+  if (doc.logo && String(doc.logo).length > 280000) throw new Error("Logo image is too large");
+  return doc;
+}
+
+app.post("/api/platform/companies", requireDb, auth, requireRole(["superadmin"]), async (req, res) => {
+  const body = req.body || {};
+  if (!String(body.name || "").trim()) return res.status(400).json({ error: "Company name is required" });
+  if (!String(body.adminEmail || "").trim() || !String(body.adminPassword || "")) {
+    return res.status(400).json({ error: "Company admin email and password are required" });
+  }
+  if (String(body.adminPassword).length < 6) return res.status(400).json({ error: "Admin password must be at least 6 characters" });
+  const adminEmail = String(body.adminEmail).trim().toLowerCase();
+  if (await models.users.findOne({ email: adminEmail })) {
+    return res.status(409).json({ error: "Admin email already registered" });
+  }
+  let doc;
+  try { doc = cleanCompanyBody(body, null); } catch (err) { return res.status(400).json({ error: err.message }); }
+  if (await models.companies.findOne({ slug: doc.slug })) {
+    return res.status(409).json({ error: "Company slug already exists" });
+  }
+  const companyId = body.id && /^[a-zA-Z0-9-]+$/.test(body.id) ? body.id : newId("comp");
+  if (await models.companies.findById(companyId)) return res.status(409).json({ error: "Company id already exists" });
+  const company = await models.companies.create({
+    _id: companyId,
+    name: doc.name,
+    slug: doc.slug,
+    logo: doc.logo || "",
+    primaryColor: doc.primaryColor || "#14b8a6",
+    activity: doc.activity || "all",
+    enabledModules: doc.enabledModules,
+    plan: doc.plan || "basic",
+    seatLimit: doc.seatLimit || 10,
+    subscriptionStatus: doc.subscriptionStatus || "trial",
+    subscriptionEndsAt: doc.subscriptionEndsAt || "",
+    currency: doc.currency || "EGP",
+    phone: doc.phone || "",
+    email: doc.email || adminEmail,
+    address: doc.address || "",
+    createdBy: req.user.email
+  });
+  await models.settings.create({
+    _id: companyId, companyId, companyName: company.name, currency: company.currency,
+    taxRate: 14, theme: "dark", whatsapp: company.phone || "",
+    logo: company.logo || "", primaryColor: company.primaryColor
+  });
+  const admin = await models.users.create({
+    _id: newId("usr"), companyId, name: String(body.adminName || "مدير الشركة").trim(),
+    email: adminEmail, passwordHash: await bcrypt.hash(String(body.adminPassword), 10),
+    role: "admin", phone: "", avatar: "", title: "مدير الشركة", department: "الإدارة"
+  });
+  res.status(201).json({ company: await companyStats(company.toObject()), admin: publicUser(admin.toObject()) });
+});
+
+app.put("/api/platform/companies/:id", requireDb, auth, requireRole(["superadmin"]), async (req, res) => {
+  const company = await models.companies.findById(req.params.id);
+  if (!company) return res.status(404).json({ error: "Company not found" });
+  let doc;
+  try { doc = cleanCompanyBody(req.body, company.toObject()); } catch (err) { return res.status(400).json({ error: err.message }); }
+  if (doc.slug && doc.slug !== company.slug && await models.companies.findOne({ slug: doc.slug })) {
+    return res.status(409).json({ error: "Company slug already exists" });
+  }
+  Object.assign(company, doc);
+  await company.save();
+  await models.settings.updateOne(
+    { companyId: company._id },
+    { $set: { companyName: company.name, currency: company.currency, whatsapp: company.phone || "", logo: company.logo || "", primaryColor: company.primaryColor || "#14b8a6" } },
+    { upsert: false }
+  );
+  res.json({ company: await companyStats(company.toObject()) });
+});
+
+app.patch("/api/platform/companies/:id", requireDb, auth, requireRole(["superadmin"]), async (req, res) => {
+  req.method = "PUT";
+  const company = await models.companies.findById(req.params.id);
+  if (!company) return res.status(404).json({ error: "Company not found" });
+  let doc;
+  try { doc = cleanCompanyBody(req.body, company.toObject()); } catch (err) { return res.status(400).json({ error: err.message }); }
+  Object.assign(company, doc);
+  await company.save();
+  res.json({ company: await companyStats(company.toObject()) });
+});
+
+app.delete("/api/platform/companies/:id", requireDb, auth, requireRole(["superadmin"]), async (req, res) => {
+  const company = await models.companies.findById(req.params.id);
+  if (!company) return res.status(404).json({ error: "Company not found" });
   for (const collection of COLLECTIONS) {
-    if (collection === "users" && req.user.role !== "admin") {
-      const self = await models.users.findById(req.user.id);
-      data.users = self ? [self.toJSON()] : [];
-    } else {
-      const docs = await models[collection].find({}).sort({ createdAt: -1 });
-      data[collection] = docs.map((d) => d.toJSON());
+    await models[collection].deleteMany({ companyId: company._id });
+  }
+  await models.settings.deleteMany({ companyId: company._id });
+  await company.deleteOne();
+  res.json({ ok: true, id: req.params.id });
+});
+
+app.get("/api/bootstrap", requireDb, auth, async (req, res) => {
+  if (req.user.role === "superadmin") {
+    const companies = await models.companies.find({}).sort({ createdAt: 1 }).lean();
+    const rows = [];
+    for (const company of companies) rows.push(await companyStats(company));
+    const data = { settings: await getSettings(""), company: null, companies: rows, permissions: permissionsFor(req.user.role), user: req.user };
+    COLLECTIONS.forEach((c) => { data[c] = c === "users" ? [req.user] : []; });
+    return res.json(data);
+  }
+  const data = {
+    settings: await getSettings(req.user.companyId),
+    company: req.company,
+    companies: [req.company],
+    permissions: permissionsFor(req.user.role),
+    user: req.user
+  };
+  for (const collection of COLLECTIONS) {
+    if (!can(req.user.role, collection, "view") ||
+        (collection !== "activity" && !(req.company.enabledModules || []).includes(collection))) {
+      data[collection] = collection === "users" ? [req.user] : [];
+      continue;
     }
+    if (collection === "users" && req.user.role !== "admin") {
+      data.users = [req.user];
+      continue;
+    }
+    const docs = await models[collection].find({ companyId: req.user.companyId }).sort({ createdAt: -1 });
+    data[collection] = docs.map((d) => d.toJSON());
   }
   res.json(data);
 });
 
-async function adjustProductStock(productId, delta) {
-  const product = await models.products.findById(productId);
+async function scopedDoc(collection, id, companyId) {
+  if (!id) return null;
+  return models[collection].findOne({ _id: id, companyId });
+}
+
+async function adjustProductStock(productId, delta, companyId) {
+  const product = await scopedDoc("products", productId, companyId);
   if (!product) return;
   product.stock = Math.max(0, (product.stock || 0) + delta);
   await product.save();
 }
 
-async function addMovement(productId, type, qty, date, ref, note) {
+async function addMovement(productId, type, qty, date, ref, note, companyId) {
   await models.stockMovements.create({
-    _id: newId("mov"), productId, type, qty,
+    _id: newId("mov"), companyId, productId, type, qty,
     date: date || new Date().toISOString().slice(0, 10), ref: ref || "", note: note || ""
   });
 }
 
 async function applyInvoice(kind, inv, direction) {
   const isSales = kind === "sales";
+  const companyId = inv.companyId;
   for (const item of inv.items || []) {
+    if (!item.productId) continue;
     const delta = (isSales ? -item.qty : item.qty) * direction;
-    await adjustProductStock(item.productId, delta);
+    await adjustProductStock(item.productId, delta, companyId);
     await addMovement(
       item.productId,
       direction > 0 ? (isSales ? "بيع" : "شراء") : "تسوية",
-      delta,
-      inv.date,
-      inv.number,
-      (direction > 0 ? (isSales ? "فاتورة بيع " : "فاتورة شراء ") : "إلغاء فاتورة ") + inv.number
+      delta, inv.date, inv.number,
+      (direction > 0 ? (isSales ? "فاتورة بيع " : "فاتورة شراء ") : "إلغاء فاتورة ") + inv.number,
+      companyId
     );
   }
   const partnerCollection = isSales ? "customers" : "suppliers";
   const partnerId = isSales ? inv.customerId : inv.supplierId;
   if (partnerId) {
-    const partner = await models[partnerCollection].findById(partnerId);
+    const partner = await scopedDoc(partnerCollection, partnerId, companyId);
     if (partner) {
       const owed = inv.status === "pending" ? (inv.total || 0) : 0;
       partner.balance = Math.max(0, (partner.balance || 0) + owed * direction);
@@ -294,8 +540,8 @@ async function applyInvoice(kind, inv, direction) {
   }
 }
 
-async function adjustStudentFees(studentId, delta) {
-  const student = await models.students.findById(studentId);
+async function adjustStudentFees(studentId, delta, companyId) {
+  const student = await scopedDoc("students", studentId, companyId);
   if (!student) return;
   student.feesPaid = Math.max(0, (student.feesPaid || 0) + delta);
   student.feesStatus = student.feesPaid >= student.feesTotal && student.feesTotal > 0
@@ -323,10 +569,47 @@ function computeDerived(collection, doc) {
   return doc;
 }
 
-app.get("/api/dashboard", requireDb, auth, async (req, res) => {
+async function validateReferences(collection, doc, companyId) {
+  const refs = {
+    products: [["categoryId", "categories"], ["warehouseId", "warehouses"]],
+    stockMovements: [["productId", "products"]],
+    sales: [["customerId", "customers"]],
+    purchases: [["supplierId", "suppliers"]],
+    employees: [["departmentId", "departments"]],
+    attendance: [["employeeId", "employees"]],
+    payroll: [["employeeId", "employees"]],
+    tasks: [["assigneeId", "employees"], ["projectId", "projects"]],
+    students: [["classId", "classes"]],
+    grades: [["studentId", "students"]],
+    fees: [["studentId", "students"]]
+  }[collection] || [];
+  for (const [field, target] of refs) {
+    if (doc[field]) {
+      const found = await scopedDoc(target, doc[field], companyId);
+      if (!found) return field + " does not belong to your company";
+    }
+  }
+  if (collection === "sales" || collection === "purchases") {
+    for (const item of doc.items || []) {
+      if (item.productId && !(await scopedDoc("products", item.productId, companyId))) {
+        return "Invoice item product does not belong to your company";
+      }
+    }
+  }
+  return "";
+}
+
+app.get("/api/dashboard", requireDb, auth, requirePermission("dashboard", "view"), async (req, res) => {
+  if (req.user.role === "superadmin") {
+    const companies = await models.companies.find({}).lean();
+    const rows = [];
+    for (const company of companies) rows.push(await companyStats(company));
+    return res.json({ platform: true, companies: rows.length, users: rows.reduce((a, c) => a + c.stats.users, 0), rows });
+  }
+  const companyId = req.user.companyId;
   const [sales, purchases, products, customers, employees, students, expenses, revenues, fees, payroll] =
     await Promise.all(["sales", "purchases", "products", "customers", "employees", "students", "expenses", "revenues", "fees", "payroll"]
-      .map((c) => models[c].find({}).lean()));
+      .map((c) => models[c].find({ companyId }).lean()));
   const sum = (rows, key) => rows.reduce((a, r) => a + (r[key] || 0), 0);
   const salesTotal = sum(sales, "total");
   const purchasesTotal = sum(purchases, "total");
@@ -334,11 +617,9 @@ app.get("/api/dashboard", requireDb, auth, async (req, res) => {
   const revenuesTotal = sum(revenues, "amount");
   const feesTotal = sum(fees, "amount");
   res.json({
-    sales: salesTotal,
-    purchases: purchasesTotal,
-    expenses: expensesTotal,
-    revenues: revenuesTotal,
-    fees: feesTotal,
+    companyId,
+    sales: salesTotal, purchases: purchasesTotal, expenses: expensesTotal,
+    revenues: revenuesTotal, fees: feesTotal,
     income: salesTotal + revenuesTotal + feesTotal,
     outgo: purchasesTotal + expensesTotal,
     net: salesTotal + revenuesTotal + feesTotal - purchasesTotal - expensesTotal,
@@ -352,18 +633,19 @@ app.get("/api/dashboard", requireDb, auth, async (req, res) => {
   });
 });
 
-app.get("/api/reports/summary", requireDb, auth, async (req, res) => {
+app.get("/api/reports/summary", requireDb, auth, requirePermission("reports", "view"), async (req, res) => {
+  const companyId = req.user.companyId;
   const from = req.query.from || "";
   const to = req.query.to || "";
   const inRange = (row) => (!from || (row.date || "") >= from) && (!to || (row.date || "") <= to);
-  const load = async (c) => (await models[c].find({}).lean()).filter(inRange);
+  const load = async (c) => (await models[c].find({ companyId }).lean()).filter(inRange);
   const [sales, purchases, expenses, revenues, fees, attendance] =
     await Promise.all(["sales", "purchases", "expenses", "revenues", "fees", "attendance"].map(load));
   const [products, payroll, students, grades] =
-    await Promise.all(["products", "payroll", "students", "grades"].map((c) => models[c].find({}).lean()));
+    await Promise.all(["products", "payroll", "students", "grades"].map((c) => models[c].find({ companyId }).lean()));
   const sum = (rows, key) => rows.reduce((a, r) => a + (r[key] || 0), 0);
   const summary = {
-    from, to,
+    companyId, from, to,
     sales: { count: sales.length, total: sum(sales, "total"), paid: sum(sales.filter((s) => s.status === "paid"), "total"), pending: sum(sales.filter((s) => s.status === "pending"), "total") },
     purchases: { count: purchases.length, total: sum(purchases, "total"), paid: sum(purchases.filter((s) => s.status === "paid"), "total"), pending: sum(purchases.filter((s) => s.status === "pending"), "total") },
     expenses: { count: expenses.length, total: sum(expenses, "amount") },
@@ -406,39 +688,69 @@ app.get("/api/reports/summary", requireDb, auth, async (req, res) => {
   res.json(summary);
 });
 
-app.put("/api/settings", requireDb, auth, requireRole(["admin"]), async (req, res) => {
+app.put("/api/settings", requireDb, auth, requirePermission("settings", "edit"), async (req, res) => {
   const settings = cleanBody("settings", req.body);
   delete settings.id;
-  await models.settings.updateOne({ _id: "settings" }, { $set: { ...settings, _id: "settings" } }, { upsert: true });
-  res.json({ settings: await getSettings() });
+  if (settings.logo && String(settings.logo).length > 280000) {
+    return res.status(400).json({ error: "Logo image is too large" });
+  }
+  await models.settings.updateOne(
+    { _id: req.user.companyId },
+    { $set: { ...settings, _id: req.user.companyId, companyId: req.user.companyId } },
+    { upsert: true }
+  );
+  const companyUpdate = {};
+  if (settings.companyName) companyUpdate.name = settings.companyName;
+  if (settings.currency) companyUpdate.currency = settings.currency;
+  if (settings.whatsapp !== undefined) companyUpdate.phone = settings.whatsapp;
+  if (settings.logo !== undefined) companyUpdate.logo = settings.logo;
+  if (settings.primaryColor) companyUpdate.primaryColor = settings.primaryColor;
+  if (Object.keys(companyUpdate).length) {
+    await models.companies.updateOne({ _id: req.user.companyId }, { $set: companyUpdate });
+  }
+  const company = await models.companies.findById(req.user.companyId).lean();
+  res.json({ settings: await getSettings(req.user.companyId), company: publicCompany(company) });
 });
 
 app.post("/api/admin/reset", requireDb, auth, requireRole(["admin"]), async (req, res) => {
-  await resetDatabase();
-  res.json({ ok: true, message: "Demo data reset" });
+  await resetCompanyData(req.user.companyId);
+  res.json({ ok: true, message: "Company demo data reset" });
 });
 
 app.post("/api/admin/import", requireDb, auth, requireRole(["admin"]), async (req, res) => {
   if (!req.body || !Array.isArray(req.body.products) || !req.body.settings) {
     return res.status(400).json({ error: "Invalid backup file" });
   }
-  await importDatabase(req.body);
-  res.json({ ok: true, message: "Backup imported" });
+  const seatLimit = req.company.seatLimit || 100;
+  if (Array.isArray(req.body.users) && req.body.users.length > seatLimit) {
+    return res.status(403).json({ error: "Backup users exceed your seat limit (" + seatLimit + ")" });
+  }
+  await importCompanyData(req.user.companyId, req.body);
+  res.json({ ok: true, message: "Backup imported into your company" });
 });
 
-function collectionGuard(req, res, next) {
-  if (!COLLECTIONS.includes(req.params.collection)) {
-    return res.status(404).json({ error: "Unknown collection" });
-  }
-  if (req.params.collection === "users" && req.user.role !== "admin") {
-    return res.status(403).json({ error: "Users are admin only" });
-  }
-  next();
+function collectionGuard(action) {
+  return function (req, res, next) {
+    const collection = req.params.collection;
+    if (!COLLECTIONS.includes(collection)) {
+      return res.status(404).json({ error: "Unknown collection" });
+    }
+    if (req.user.role === "superadmin") {
+      return res.status(403).json({ error: "Super admin uses platform endpoints" });
+    }
+    if (!can(req.user.role, collection, action)) {
+      return res.status(403).json({ error: "Forbidden: role " + req.user.role + " cannot " + action + " " + collection });
+    }
+    if (collection !== "activity" && !(req.company.enabledModules || []).includes(collection)) {
+      return res.status(403).json({ error: "Module " + collection + " is not enabled for your company" });
+    }
+    next();
+  };
 }
 
-app.get("/api/:collection", requireDb, auth, collectionGuard, async (req, res) => {
+app.get("/api/:collection", requireDb, auth, collectionGuard("view"), async (req, res) => {
   const collection = req.params.collection;
-  const docs = await models[collection].find({}).sort({ createdAt: -1 });
+  const docs = await models[collection].find({ companyId: req.user.companyId }).sort({ createdAt: -1 });
   let rows = docs.map((d) => d.toJSON());
   const q = String(req.query.q || "").trim().toLowerCase();
   if (q) rows = rows.filter((r) => JSON.stringify(r).toLowerCase().includes(q));
@@ -448,22 +760,32 @@ app.get("/api/:collection", requireDb, auth, collectionGuard, async (req, res) =
   res.json(rows);
 });
 
-app.get("/api/:collection/:id", requireDb, auth, collectionGuard, async (req, res) => {
-  const doc = await models[req.params.collection].findById(req.params.id);
+app.get("/api/:collection/:id", requireDb, auth, collectionGuard("view"), async (req, res) => {
+  const doc = await scopedDoc(req.params.collection, req.params.id, req.user.companyId);
   if (!doc) return res.status(404).json({ error: "Not found" });
   res.json(doc.toJSON());
 });
 
-app.post("/api/:collection", requireDb, auth, collectionGuard, async (req, res) => {
+app.post("/api/:collection", requireDb, auth, collectionGuard("create"), async (req, res) => {
   const collection = req.params.collection;
   const body = cleanBody(collection, req.body);
   const id = body.id || newId(collection);
   delete body.id;
-  const doc = computeDerived(collection, { ...body, _id: id });
+  if (await models[collection].findById(id)) {
+    return res.status(409).json({ error: "Record id already exists" });
+  }
+  const doc = computeDerived(collection, { ...body, _id: id, companyId: req.user.companyId });
+  const refError = await validateReferences(collection, doc, req.user.companyId);
+  if (refError) return res.status(400).json({ error: refError });
   if (collection === "users") {
     if (!doc.email || !doc.password) return res.status(400).json({ error: "Email and password are required" });
+    if (!COMPANY_ROLES.includes(doc.role)) return res.status(400).json({ error: "Invalid company role" });
     const exists = await models.users.findOne({ email: String(doc.email).toLowerCase() });
     if (exists) return res.status(409).json({ error: "Email already registered" });
+    const seats = await models.users.countDocuments({ companyId: req.user.companyId });
+    if (seats >= (req.company.seatLimit || 100)) {
+      return res.status(403).json({ error: "Seat limit reached for your plan (" + req.company.seatLimit + ")" });
+    }
     doc.email = String(doc.email).toLowerCase();
     doc.passwordHash = await bcrypt.hash(doc.password, 10);
     delete doc.password;
@@ -474,28 +796,35 @@ app.post("/api/:collection", requireDb, auth, collectionGuard, async (req, res) 
   const created = await models[collection].create(doc);
   if (collection === "sales" || collection === "purchases") await applyInvoice(collection, created.toObject(), 1);
   if (collection === "sales") {
-    callMeBotAlert("ERP: new sales invoice " + created.number + " total " + created.total);
+    callMeBotAlert("ERP " + req.company.name + ": new sales invoice " + created.number + " total " + created.total);
     for (const item of created.items || []) {
-      const product = await models.products.findById(item.productId).lean();
+      if (!item.productId) continue;
+      const product = await scopedDoc("products", item.productId, req.user.companyId);
       if (product && (product.stock || 0) <= 5) {
-        callMeBotAlert("ERP: low stock " + product.name + " remaining " + product.stock);
+        callMeBotAlert("ERP " + req.company.name + ": low stock " + product.name + " remaining " + product.stock);
       }
     }
   }
-  if (collection === "fees") await adjustStudentFees(created.studentId, created.amount || 0);
-  if (collection === "stockMovements") await adjustProductStock(created.productId, created.qty || 0);
+  if (collection === "fees") await adjustStudentFees(created.studentId, created.amount || 0, req.user.companyId);
+  if (collection === "stockMovements") await adjustProductStock(created.productId, created.qty || 0, req.user.companyId);
   res.status(201).json(created.toJSON());
 });
 
 async function updateHandler(req, res) {
   const collection = req.params.collection;
-  const existing = await models[collection].findById(req.params.id);
+  const existing = await scopedDoc(collection, req.params.id, req.user.companyId);
   if (!existing) return res.status(404).json({ error: "Not found" });
   const old = existing.toObject();
   const body = cleanBody(collection, req.body);
   delete body.id;
-  const merged = computeDerived(collection, { ...old, ...body, _id: old._id });
+  const merged = computeDerived(collection, { ...old, ...body, _id: old._id, companyId: req.user.companyId });
+  const refError = await validateReferences(collection, merged, req.user.companyId);
+  if (refError) return res.status(400).json({ error: refError });
   if (collection === "users") {
+    if (!COMPANY_ROLES.includes(merged.role)) return res.status(400).json({ error: "Invalid company role" });
+    if (existing._id === req.user.id && merged.role !== old.role) {
+      return res.status(400).json({ error: "You cannot change your own role" });
+    }
     if (merged.email) {
       const dup = await models.users.findOne({ email: String(merged.email).toLowerCase(), _id: { $ne: old._id } });
       if (dup) return res.status(409).json({ error: "Email already registered" });
@@ -505,30 +834,30 @@ async function updateHandler(req, res) {
     delete merged.password;
   }
   if (collection === "sales" || collection === "purchases") await applyInvoice(collection, old, -1);
-  if (collection === "fees") await adjustStudentFees(old.studentId, -(old.amount || 0));
-  if (collection === "stockMovements") await adjustProductStock(old.productId, -(old.qty || 0));
+  if (collection === "fees") await adjustStudentFees(old.studentId, -(old.amount || 0), req.user.companyId);
+  if (collection === "stockMovements") await adjustProductStock(old.productId, -(old.qty || 0), req.user.companyId);
   Object.assign(existing, merged);
   await existing.save();
   if (collection === "sales" || collection === "purchases") await applyInvoice(collection, existing.toObject(), 1);
-  if (collection === "fees") await adjustStudentFees(existing.studentId, existing.amount || 0);
-  if (collection === "stockMovements") await adjustProductStock(existing.productId, existing.qty || 0);
+  if (collection === "fees") await adjustStudentFees(existing.studentId, existing.amount || 0, req.user.companyId);
+  if (collection === "stockMovements") await adjustProductStock(existing.productId, existing.qty || 0, req.user.companyId);
   res.json(existing.toJSON());
 }
 
-app.put("/api/:collection/:id", requireDb, auth, collectionGuard, updateHandler);
-app.patch("/api/:collection/:id", requireDb, auth, collectionGuard, updateHandler);
+app.put("/api/:collection/:id", requireDb, auth, collectionGuard("edit"), updateHandler);
+app.patch("/api/:collection/:id", requireDb, auth, collectionGuard("edit"), updateHandler);
 
-app.delete("/api/:collection/:id", requireDb, auth, collectionGuard, requireRole(["admin", "manager"]), async (req, res) => {
+app.delete("/api/:collection/:id", requireDb, auth, collectionGuard("delete"), async (req, res) => {
   const collection = req.params.collection;
-  const existing = await models[collection].findById(req.params.id);
+  const existing = await scopedDoc(collection, req.params.id, req.user.companyId);
   if (!existing) return res.status(404).json({ error: "Not found" });
   if (collection === "users" && existing._id === req.user.id) {
     return res.status(400).json({ error: "You cannot delete your own account" });
   }
   const old = existing.toObject();
   if (collection === "sales" || collection === "purchases") await applyInvoice(collection, old, -1);
-  if (collection === "fees") await adjustStudentFees(old.studentId, -(old.amount || 0));
-  if (collection === "stockMovements") await adjustProductStock(old.productId, -(old.qty || 0));
+  if (collection === "fees") await adjustStudentFees(old.studentId, -(old.amount || 0), req.user.companyId);
+  if (collection === "stockMovements") await adjustProductStock(old.productId, -(old.qty || 0), req.user.companyId);
   await existing.deleteOne();
   res.json({ ok: true, id: req.params.id });
 });

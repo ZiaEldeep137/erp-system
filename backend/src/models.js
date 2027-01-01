@@ -1,33 +1,40 @@
 const mongoose = require("mongoose");
 
 const FIELDS = {
-  users: { name: String, email: String, passwordHash: String, role: String, phone: String, avatar: String, title: String, department: String, resetTokenHash: String, resetTokenExpires: Number },
-  categories: { name: String },
-  warehouses: { name: String, location: String, manager: String },
-  products: { name: String, sku: String, categoryId: String, price: Number, cost: Number, stock: Number, warehouseId: String },
-  stockMovements: { productId: String, type: String, qty: Number, date: String, ref: String, note: String },
-  customers: { name: String, company: String, phone: String, email: String, city: String, balance: Number },
-  sales: { number: String, customerId: String, date: String, items: [mongoose.Schema.Types.Mixed], discount: Number, taxRate: Number, subtotal: Number, tax: Number, total: Number, status: String },
-  suppliers: { name: String, contact: String, phone: String, email: String, city: String, balance: Number },
-  purchases: { number: String, supplierId: String, date: String, items: [mongoose.Schema.Types.Mixed], discount: Number, taxRate: Number, subtotal: Number, tax: Number, total: Number, status: String },
-  departments: { name: String },
-  employees: { name: String, departmentId: String, position: String, salary: Number, hireDate: String, status: String, phone: String, email: String },
-  attendance: { employeeId: String, date: String, checkIn: String, checkOut: String, status: String },
-  payroll: { employeeId: String, month: String, base: Number, bonus: Number, deductions: Number, net: Number },
-  projects: { name: String, client: String, status: String, startDate: String, endDate: String },
-  tasks: { title: String, assigneeId: String, projectId: String, status: String, dueDate: String },
-  classes: { name: String, grade: String, capacity: Number },
-  students: { name: String, classId: String, guardian: String, phone: String, feesTotal: Number, feesPaid: Number, feesStatus: String },
-  teachers: { name: String, subject: String, salary: Number, phone: String },
-  grades: { studentId: String, subject: String, score: Number, maxScore: Number, term: String },
-  fees: { studentId: String, amount: Number, date: String, method: String },
-  expenses: { title: String, category: String, amount: Number, date: String },
-  revenues: { title: String, source: String, amount: Number, date: String },
-  activity: { text: String, date: String, user: String },
-  settings: { companyName: String, currency: String, taxRate: Number, theme: String, whatsapp: String }
+  companies: {
+    name: String, slug: String, logo: String, primaryColor: String, activity: String,
+    enabledModules: [String], plan: String, seatLimit: Number, subscriptionStatus: String,
+    subscriptionEndsAt: String, currency: String, phone: String, email: String,
+    address: String, createdBy: String
+  },
+  users: { companyId: String, name: String, email: String, passwordHash: String, role: String, phone: String, avatar: String, title: String, department: String, resetTokenHash: String, resetTokenExpires: Number },
+  categories: { companyId: String, name: String },
+  warehouses: { companyId: String, name: String, location: String, manager: String },
+  products: { companyId: String, name: String, sku: String, categoryId: String, price: Number, cost: Number, stock: Number, warehouseId: String },
+  stockMovements: { companyId: String, productId: String, type: String, qty: Number, date: String, ref: String, note: String },
+  customers: { companyId: String, name: String, company: String, phone: String, email: String, city: String, balance: Number },
+  sales: { companyId: String, number: String, customerId: String, date: String, items: [mongoose.Schema.Types.Mixed], discount: Number, taxRate: Number, subtotal: Number, tax: Number, total: Number, status: String },
+  suppliers: { companyId: String, name: String, contact: String, phone: String, email: String, city: String, balance: Number },
+  purchases: { companyId: String, number: String, supplierId: String, date: String, items: [mongoose.Schema.Types.Mixed], discount: Number, taxRate: Number, subtotal: Number, tax: Number, total: Number, status: String },
+  departments: { companyId: String, name: String },
+  employees: { companyId: String, name: String, departmentId: String, position: String, salary: Number, hireDate: String, status: String, phone: String, email: String },
+  attendance: { companyId: String, employeeId: String, date: String, checkIn: String, checkOut: String, status: String },
+  payroll: { companyId: String, employeeId: String, month: String, base: Number, bonus: Number, deductions: Number, net: Number },
+  projects: { companyId: String, name: String, client: String, status: String, startDate: String, endDate: String },
+  tasks: { companyId: String, title: String, assigneeId: String, projectId: String, status: String, dueDate: String },
+  classes: { companyId: String, name: String, grade: String, capacity: Number },
+  students: { companyId: String, name: String, classId: String, guardian: String, phone: String, feesTotal: Number, feesPaid: Number, feesStatus: String },
+  teachers: { companyId: String, name: String, subject: String, salary: Number, phone: String },
+  grades: { companyId: String, studentId: String, subject: String, score: Number, maxScore: Number, term: String },
+  fees: { companyId: String, studentId: String, amount: Number, date: String, method: String },
+  expenses: { companyId: String, title: String, category: String, amount: Number, date: String },
+  revenues: { companyId: String, title: String, source: String, amount: Number, date: String },
+  activity: { companyId: String, text: String, date: String, user: String },
+  settings: { companyId: String, companyName: String, currency: String, taxRate: Number, theme: String, whatsapp: String, logo: String, primaryColor: String }
 };
 
 const MODEL_NAMES = {
+  companies: "Company",
   users: "User", categories: "Category", warehouses: "Warehouse", products: "Product",
   stockMovements: "StockMovement", customers: "Customer", sales: "SalesInvoice",
   suppliers: "Supplier", purchases: "PurchaseInvoice", departments: "Department",
@@ -43,6 +50,9 @@ for (const [collection, fields] of Object.entries(FIELDS)) {
     { _id: { type: String }, ...fields },
     { collection, strict: false, timestamps: true, versionKey: false }
   );
+  if (fields.companyId) schema.index({ companyId: 1 });
+  if (collection === "users") schema.index({ email: 1 }, { unique: true, sparse: true });
+  if (collection === "companies") schema.index({ slug: 1 }, { unique: true, sparse: true });
   schema.set("toJSON", {
     transform(doc, ret) {
       ret.id = ret._id;
@@ -52,6 +62,7 @@ for (const [collection, fields] of Object.entries(FIELDS)) {
       delete ret.resetTokenHash;
       delete ret.resetTokenExpires;
       if (ret.role) {
+        ret.companyId = ret.companyId || "";
         ret.phone = ret.phone || "";
         ret.avatar = ret.avatar || "";
         ret.title = ret.title || "";
@@ -65,6 +76,6 @@ for (const [collection, fields] of Object.entries(FIELDS)) {
   models[collection] = mongoose.models[MODEL_NAMES[collection]] || mongoose.model(MODEL_NAMES[collection], schema);
 }
 
-const COLLECTIONS = Object.keys(FIELDS).filter((name) => name !== "settings");
+const COLLECTIONS = Object.keys(FIELDS).filter((name) => name !== "settings" && name !== "companies");
 
 module.exports = { models, COLLECTIONS, FIELDS };

@@ -1,4 +1,4 @@
-module.exports = function buildSeed() {
+function buildTradeSeed() {
   var seq = 1000;
   function id(p) { seq += 1; return p + "-" + seq; }
   function dAgo(n) { var d = new Date(); d.setDate(d.getDate() - n); return d.toISOString().slice(0, 10); }
@@ -229,12 +229,16 @@ module.exports = function buildSeed() {
     { id: id("act"), text: "تم إكمال مشروع هوية بصرية لبوتيك مريم", date: dAgo(12), user: "ريم الشريف" }
   ];
   return {
-    settings: { companyName: "شركة الأفق لإدارة الأعمال", currency: "EGP", taxRate: 14, theme: "dark", whatsapp: "" },
+    settings: { companyName: "شركة النور التجارية", currency: "EGP", taxRate: 14, theme: "dark", whatsapp: "" },
     users: [
       { id: "u-admin", name: "أحمد الشاذلي", email: "admin@erp.local", password: "admin123", role: "admin", phone: "", avatar: "", title: "مدير النظام", department: "الإدارة" },
       { id: "u-manager", name: "منى عبد العزيز", email: "manager@erp.local", password: "manager123", role: "manager", phone: "", avatar: "", title: "مدير العمليات", department: "الإدارة" },
       { id: "u-employee", name: "كريم وليد", email: "employee@erp.local", password: "employee123", role: "employee", phone: "", avatar: "", title: "موظف مبيعات", department: "المبيعات" },
-      { id: "u-teacher", name: "أستاذ سامي عبد النور", email: "teacher@erp.local", password: "teacher123", role: "teacher", phone: "", avatar: "", title: "معلم رياضيات", department: "التعليم" }
+      { id: "u-teacher", name: "أستاذ سامي عبد النور", email: "teacher@erp.local", password: "teacher123", role: "teacher", phone: "", avatar: "", title: "معلم رياضيات", department: "التعليم" },
+      { id: "u-hr", name: "ريم الشريف", email: "hr@erp.local", password: "hr123", role: "hr", phone: "", avatar: "", title: "مديرة الموارد البشرية", department: "الموارد البشرية" },
+      { id: "u-accountant", name: "منى عبد العزيز", email: "accountant@erp.local", password: "account123", role: "accountant", phone: "", avatar: "", title: "محاسبة أولى", department: "المحاسبة" },
+      { id: "u-sales", name: "كريم وليد", email: "sales@erp.local", password: "sales123", role: "sales", phone: "", avatar: "", title: "مندوب مبيعات", department: "المبيعات" },
+      { id: "u-warehouse", name: "طارق بن سالم", email: "warehouse@erp.local", password: "warehouse123", role: "warehouse", phone: "", avatar: "", title: "أمين مخزن", department: "المخازن" }
     ],
     categories: categories, warehouses: warehouses, products: products, stockMovements: stockMovements,
     customers: customers, sales: sales, suppliers: suppliers, purchases: purchases,
@@ -242,4 +246,93 @@ module.exports = function buildSeed() {
     projects: projects, tasks: tasks, classes: classes, students: students, teachers: teachers,
     grades: grades, fees: fees, expenses: expenses, revenues: revenues, activity: activity
   };
-};
+}
+function tagRows(rows, companyId, prefix) {
+  return (rows || []).map(function (row) {
+    var copy = JSON.parse(JSON.stringify(row));
+    copy.companyId = companyId;
+    if (prefix && copy.id && copy.id.indexOf(prefix) !== 0) copy.id = prefix + copy.id;
+    return copy;
+  });
+}
+function remapIds(data, prefix) {
+  var map = {};
+  Object.keys(data).forEach(function (key) {
+    if (!Array.isArray(data[key])) return;
+    data[key].forEach(function (row) { if (row.id) map[row.id] = prefix + row.id; });
+  });
+  function walk(value) {
+    if (typeof value === "string" && map[value]) return map[value];
+    if (Array.isArray(value)) return value.map(walk);
+    if (value && typeof value === "object") {
+      Object.keys(value).forEach(function (key) { value[key] = walk(value[key]); });
+    }
+    return value;
+  }
+  return walk(JSON.parse(JSON.stringify(data)));
+}
+function buildServicesSeed() {
+  var base = buildTradeSeed();
+  var data = remapIds(base, "svc-");
+  data.settings = { companyName: "شركة الأفق للخدمات البرمجية", currency: "EGP", taxRate: 14, theme: "dark", whatsapp: "" };
+  data.users = [
+    { id: "svc-u-admin", name: "ليلى حسن", email: "services@erp.local", password: "services123", role: "admin", phone: "", avatar: "", title: "مديرة الشركة", department: "الإدارة" },
+    { id: "svc-u-hr", name: "سارة محمود", email: "hr@services.erp.local", password: "hr123", role: "hr", phone: "", avatar: "", title: "موارد بشرية", department: "الموارد البشرية" },
+    { id: "svc-u-accountant", name: "عمر الشريف", email: "accountant@services.erp.local", password: "account123", role: "accountant", phone: "", avatar: "", title: "محاسب", department: "المحاسبة" },
+    { id: "svc-u-manager", name: "حسام مراد", email: "manager@services.erp.local", password: "manager123", role: "manager", phone: "", avatar: "", title: "مدير مشاريع", department: "الإدارة" }
+  ];
+  ["categories", "warehouses", "products", "stockMovements", "suppliers", "purchases", "classes", "students", "teachers", "grades", "fees"].forEach(function (key) { data[key] = []; });
+  data.customers = data.customers.slice(0, 5);
+  data.sales = data.sales.slice(0, 5).map(function (inv, i) { inv.number = "SVC-INV-" + (3001 + i); inv.items = [{ productId: "", name: "خدمة تطوير برمجيات", qty: 1, price: inv.total }]; return inv; });
+  data.employees = data.employees.slice(0, 8);
+  data.attendance = data.attendance.filter(function (a) { return data.employees.some(function (e) { return e.id === a.employeeId; }); });
+  data.payroll = data.payroll.filter(function (a) { return data.employees.some(function (e) { return e.id === a.employeeId; }); });
+  data.activity = [{ id: "svc-act-1", text: "تم إنشاء شركة الخدمات التجريبية", date: new Date().toISOString().slice(0, 10), user: "النظام" }];
+  return data;
+}
+function buildSchoolSeed() {
+  var base = buildTradeSeed();
+  var data = remapIds(base, "sch-");
+  data.settings = { companyName: "مدرسة النور الدولية", currency: "EGP", taxRate: 0, theme: "dark", whatsapp: "" };
+  data.users = [
+    { id: "sch-u-admin", name: "يوسف بن عمر", email: "school@erp.local", password: "school123", role: "admin", phone: "", avatar: "", title: "مدير المدرسة", department: "الإدارة" },
+    { id: "sch-u-hr", name: "هالة منصور", email: "hr@school.erp.local", password: "hr123", role: "hr", phone: "", avatar: "", title: "موارد بشرية", department: "الموارد البشرية" },
+    { id: "sch-u-accountant", name: "دعاء إبراهيم", email: "accountant@school.erp.local", password: "account123", role: "accountant", phone: "", avatar: "", title: "محاسبة المدرسة", department: "المحاسبة" },
+    { id: "sch-u-teacher", name: "أستاذة رانيا الزيات", email: "teacher@school.erp.local", password: "teacher123", role: "teacher", phone: "", avatar: "", title: "معلمة لغة إنجليزية", department: "التعليم" }
+  ];
+  ["categories", "warehouses", "products", "stockMovements", "customers", "sales", "suppliers", "purchases", "projects"].forEach(function (key) { data[key] = []; });
+  data.employees = data.employees.slice(0, 6);
+  data.attendance = data.attendance.filter(function (a) { return data.employees.some(function (e) { return e.id === a.employeeId; }); });
+  data.payroll = data.payroll.filter(function (a) { return data.employees.some(function (e) { return e.id === a.employeeId; }); });
+  data.tasks = data.tasks.slice(0, 4);
+  data.activity = [{ id: "sch-act-1", text: "تم إنشاء مدرسة النور التجريبية", date: new Date().toISOString().slice(0, 10), user: "النظام" }];
+  return data;
+}
+function buildMultiSeed() {
+  var trade = buildTradeSeed();
+  var services = buildServicesSeed();
+  var school = buildSchoolSeed();
+  var ends = new Date(); ends.setFullYear(ends.getFullYear() + 1);
+  var companies = [
+    { id: "comp-trade", name: "شركة النور التجارية", slug: "alnoor-trade", logo: "", primaryColor: "#14b8a6", activity: "trade", plan: "pro", seatLimit: 25, subscriptionStatus: "active", subscriptionEndsAt: ends.toISOString().slice(0, 10), currency: "EGP", phone: "", email: "admin@erp.local", address: "القاهرة", createdBy: "superadmin@erp.local" },
+    { id: "comp-services", name: "شركة الأفق للخدمات البرمجية", slug: "ofoq-services", logo: "", primaryColor: "#8b5cf6", activity: "services", plan: "basic", seatLimit: 15, subscriptionStatus: "trial", subscriptionEndsAt: ends.toISOString().slice(0, 10), currency: "EGP", phone: "", email: "services@erp.local", address: "القاهرة", createdBy: "superadmin@erp.local" },
+    { id: "comp-school", name: "مدرسة النور الدولية", slug: "alnoor-school", logo: "", primaryColor: "#f59e0b", activity: "school", plan: "pro", seatLimit: 30, subscriptionStatus: "active", subscriptionEndsAt: ends.toISOString().slice(0, 10), currency: "EGP", phone: "", email: "school@erp.local", address: "طرابلس", createdBy: "superadmin@erp.local" }
+  ];
+  var datasets = { "comp-trade": trade, "comp-services": services, "comp-school": school };
+  Object.keys(datasets).forEach(function (companyId) {
+    var data = datasets[companyId];
+    Object.keys(data).forEach(function (key) {
+      if (Array.isArray(data[key])) data[key] = tagRows(data[key], companyId, "");
+    });
+    data.settings.companyId = companyId;
+  });
+  return {
+    companies: companies,
+    datasets: datasets,
+    superadmin: { id: "u-superadmin", companyId: "", name: "مالك المنصة", email: "superadmin@erp.local", password: "super123", role: "superadmin", phone: "", avatar: "", title: "Super Admin", department: "المنصة" }
+  };
+}
+module.exports = buildTradeSeed;
+module.exports.buildMultiSeed = buildMultiSeed;
+module.exports.buildServicesSeed = buildServicesSeed;
+module.exports.buildSchoolSeed = buildSchoolSeed;

@@ -31,7 +31,11 @@ The `backend/` folder is a self-contained Vercel project. `backend/vercel.json` 
 | `CALLMEBOT_PHONE` / `CALLMEBOT_APIKEY` | Optional. Enables free WhatsApp admin alerts (see below) |
 | `PORT` | Only for local runs, default `4000` |
 
-4. Deploy, then verify `GET https://erp-system-backend-bay.vercel.app/api/health` returns `{"ok":true,"database":"connected",...}`. The first request also auto-seeds the demo data if the database is empty.
+4. Deploy, then verify `GET https://erp-system-backend-bay.vercel.app/api/health` returns `{"ok":true,"database":"connected",...}`. The first request also auto-seeds the demo companies if the database is empty.
+
+### Multi-tenant migration on an existing database
+
+Deploying the multi-tenant backend over the existing single-company Atlas data needs no manual steps: on boot, if `companies` is empty but data exists, the backend creates a default company from the old settings, backfills `companyId` on all documents/users/settings, and creates the superadmin (`superadmin@erp.local` / `super123`) plus HR/accountant demo users if missing. It is idempotent and deletes nothing. Still, take an Atlas backup/snapshot before deploying, and change the superadmin and demo passwords immediately after. Existing demo logins (admin/manager/employee/teacher `@erp.local`) keep working inside the migrated company.
 
 Local backend run:
 
@@ -46,7 +50,7 @@ Manual seed / reset:
 ```bash
 cd backend
 MONGODB_URI="mongodb+srv://..." npm run seed
-MONGODB_URI="mongodb+srv://..." node seed.js --reset
+MONGODB_URI="mongodb+srv://..." node seed.js --reset   # wipe + reseed 3 demo companies
 ```
 
 ## 3. Frontend on GitHub Pages
