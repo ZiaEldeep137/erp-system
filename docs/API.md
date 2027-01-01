@@ -193,9 +193,41 @@ Auth required, `reports` view permission (admin/manager/accountant). Company-sco
 | GET | `/api/reports/:type?from=&to=` | One report: summary cards, columns, rows, chart data, company branding. `403` when the report is outside the caller's permissions |
 | GET | `/api/reports/:type?format=csv` | Same report as CSV download, requires `reports.export` capability |
 
-Report types by category — **sales:** `sales`, `top_products`, `customers`; **inventory:** `inventory`, `low_stock`, `stock_movements`, `warehouse_value`; **accounting:** `purchases`, `suppliers`, `profit`, `expenses`, `revenues`; **hr:** `attendance`, `payroll`, `employees`, `tasks`; **school:** `grades`, `fees`, `students`.
+Report types by category — **sales:** `sales`, `top_products`, `customers`; **inventory:** `inventory`, `low_stock`, `stock_movements`, `warehouse_value`; **accounting:** `purchases`, `suppliers`, `profit`, `expenses`, `revenues`, `journal`, `ledger`, `trial_balance`, `income_statement`, `balance_sheet`, `account_statement`; **hr:** `attendance`, `payroll`, `employees`, `tasks`; **school:** `grades`, `fees`, `students`.
 
 Default visibility: accountant = sales/top products/customers/purchases/suppliers/profit/expenses/revenues (no HR payroll, no warehouse); HR = attendance/payroll/employees/tasks (no inventory/profit); warehouse = inventory/low stock/stock movements/warehouse value/tasks; sales = sales/top products/customers/tasks; teacher = grades/fees/students/attendance/tasks; employee = own tasks/attendance (scoped to their employee record); admin/manager = all reports enabled for the company activity. `customPermissions.reports: { "inventory": true }` grants or revokes individual reports per account.
+
+## Accounting (chart of accounts + journal)
+
+Modules `accounts` and `journal` are part of every activity preset. Default access: admin/manager/accountant full; HR/warehouse/sales/teacher/employee have no accounting entries. Capabilities: `accounting.manual_journal`, `accounting.manage_accounts`.
+
+| Method | Endpoint | Notes |
+| --- | --- | --- |
+| GET/POST/PUT/DELETE | `/api/accounts[/:id]` | Chart of accounts via generic CRUD. `code` unique per company; system accounts cannot be deleted or have their code changed; writes need `accounting.manage_accounts` |
+| GET | `/api/journal?from=&to=&sourceType=&account=&q=` | Journal entries of own company with lines, totals, Arabic direction text, source document |
+| GET | `/api/journal/:id` | One entry (404 for another company's entry) |
+| POST | `/api/journal` | Manual entry: `date`, `description`, `sourceRef`, `lines[{accountCode,debit,credit,memo}]`. Rejected `400` when unbalanced or account unknown |
+| DELETE | `/api/journal/:id` | Manual entries only; automatic entries are removed by editing/deleting their source document |
+
+Automatic entries are generated/regenerated on create/update/delete of `sales`, `purchases`, `expenses`, `revenues`, `payroll`, `students` (fees accrual), `fees` (collection), and manual `stockMovements` adjustments. `revenues.source` and `expenses.category` are required (`400` otherwise) because they decide the accounting direction. Accounting report types: `journal`, `ledger`, `trial_balance`, `income_statement`, `balance_sheet`, `account_statement` (ledger/statement accept `&account=CODE`).
+
+### Accounting direction table
+
+| Event | Debit (Dr) | Credit (Cr) | Source document |
+| --- | --- | --- | --- |
+| Sales invoice (credit sale) | 1030 Receivables (total) + 4050 Discounts Allowed + 5010 COGS | 4010 Sales Revenue (subtotal) + 2020 VAT Payable + 1040 Inventory (cost) | Sales invoice |
+| Sales invoice (paid) / sale payment | 1010 Cash or 1020 Bank (total) + 4050 Discounts Allowed + 5010 COGS | 4010 Sales Revenue + 2020 VAT Payable + 1040 Inventory | Sales invoice + payment method |
+| Purchase invoice (credit) | 1040 Inventory (subtotal) + 1050 VAT Receivable | 2010 Payables (total) + 4060 Discounts Received | Purchase invoice |
+| Purchase invoice (paid) / purchase payment | 1040 Inventory + 1050 VAT Receivable | 1010 Cash or 1020 Bank (total) + 4060 Discounts Received | Purchase invoice + payment method |
+| Expense | Expense account by category (5020 salaries / 5030 rent / 5040 utilities / 5050 marketing / 5090 other) | 1010 Cash or 1020 Bank | Expense record (category required) |
+| Other / service revenue | 1010 Cash or 1020 Bank | Revenue account by source (4020 services / 4030 fees / 4040 other / 4010 sales) | Revenue record (source required — where did it come from?) |
+| Payroll accrual | 5020 Salaries Expense (net) | 2030 Salaries Payable | Payroll record |
+| Payroll payment (`paid`) | 2030 Salaries Payable | 1010 Cash or 1020 Bank | Payroll record |
+| School fees accrual (student) | 1030 Receivables (feesTotal) | 4030 School Fees Revenue | Student record |
+| Fee collection | 1010 Cash or 1020 Bank | 1030 Receivables | Fee payment |
+| Stock adjustment increase | 1040 Inventory | 5060 Inventory Adjustment | Manual stock movement |
+| Stock adjustment decrease | 5060 Inventory Adjustment | 1040 Inventory | Manual stock movement |
+| Manual journal entry | Lines chosen by accountant | Lines chosen by accountant (must balance) | Manual entry |
 
 ## Settings and admin
 

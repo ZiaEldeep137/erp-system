@@ -1,5 +1,5 @@
 (function () {
-  var COLLECTIONS = ["users", "categories", "warehouses", "products", "stockMovements", "customers", "sales", "suppliers", "purchases", "departments", "employees", "attendance", "payroll", "projects", "tasks", "classes", "students", "teachers", "grades", "fees", "expenses", "revenues", "activity"];
+  var COLLECTIONS = ["users", "categories", "warehouses", "products", "stockMovements", "customers", "sales", "suppliers", "purchases", "departments", "employees", "attendance", "payroll", "projects", "tasks", "classes", "students", "teachers", "grades", "fees", "expenses", "revenues", "accounts", "activity"];
   var db = emptyDb();
   var session = null;
   var company = null;
@@ -8,6 +8,8 @@
   var capabilities = {};
   var allowedReports = [];
   var reportData = null;
+  var journalData = null;
+  var journalLoading = false;
   var reportLoading = false;
   var catalog = { activities: {}, moduleGroups: {}, capabilities: {}, rolePermissions: {}, capabilityDefaults: {} };
   var ROLE_LABELS = { superadmin: "مالك المنصة", admin: "مدير الشركة", manager: "مدير", hr: "موارد بشرية", accountant: "محاسب", sales: "مندوب مبيعات", warehouse: "أمين مخزن", teacher: "معلم", employee: "موظف" };
@@ -225,6 +227,37 @@
     "تاريخ التقرير": "Report date", "رسوم محصلة": "Collected Fees", "مهام مفتوحة": "Open Tasks",
     "تغيير النشاط هيعيد تعيين الموديولات حسب النشاط الجديد. متأكد؟": "Changing the activity will reset modules to the new activity preset. Are you sure?",
     "الموديول": "Module", "غير مفعلة": "not enabled",
+    "دليل الحسابات": "Chart of Accounts", "قيود اليومية": "Journal Entries", "قيد يومية": "Journal Entry",
+    "حساب": "Account", "كود الحساب": "Account Code", "اسم الحساب بالعربي": "Account Name (Arabic)",
+    "اسم الحساب بالإنجليزي": "Account Name (English)", "نوع الحساب": "Account Type",
+    "طبيعة الرصيد": "Normal Balance", "مدين": "Debit", "دائن": "Credit",
+    "أصول": "Assets", "خصوم": "Liabilities", "حقوق ملكية": "Equity", "إيرادات": "Revenue", "مصروفات": "Expenses",
+    "حساب نظامي": "System account", "حساب مضاف": "Custom account",
+    "التوجيه المحاسبي": "Accounting Direction", "المستند المصدر": "Source Document",
+    "رقم القيد": "Entry No.", "إجمالي المدين": "Total Debit", "إجمالي الدائن": "Total Credit",
+    "قيد يدوي جديد": "New Manual Entry", "قيد تلقائي": "Automatic entry", "قيد يدوي": "Manual entry",
+    "كل المصادر": "All Sources", "كل الحسابات": "All Accounts",
+    "مصدر الإيراد (الإيراد جاي منين؟)": "Revenue Source (where did it come from?)",
+    "طريقة التحصيل / السداد": "Collection / Payment Method",
+    "الحساب المحاسبي (التوجيه)": "Accounting Account (direction)",
+    "إيرادات المبيعات (من فواتير البيع)": "Sales Revenue (from sales invoices)",
+    "إيرادات خدمات": "Service Revenue", "إيرادات رسوم دراسية": "School Fees Revenue", "إيرادات أخرى": "Other Revenue",
+    "مصروفات رواتب": "Salaries Expense", "مصروفات إيجار": "Rent Expense", "مصروفات مرافق": "Utilities Expense",
+    "مصروفات تسويق": "Marketing Expense", "مصروفات أخرى": "Other Expenses",
+    "مصادر الإيرادات وتوجيهها": "Revenue Sources & Their Accounting Direction",
+    "إيراد مبيعات": "Sales revenue", "رسوم دراسية محصلة": "Collected school fees", "إيرادات مسجلة يدوياً": "Manually recorded revenues",
+    "من ح/ العملاء أو الخزينة إلى ح/ إيرادات المبيعات": "Dr Customers/Cash — Cr Sales Revenue",
+    "من ح/ الخزينة أو البنك إلى ح/ العملاء": "Dr Cash/Bank — Cr Customers (receivables)",
+    "من ح/ الخزينة أو البنك إلى ح/ إيرادات حسب المصدر": "Dr Cash/Bank — Cr Revenue by source",
+    "تم صرف الراتب": "Salary paid", "لم يتم الصرف بعد": "Not paid yet", "حالة الصرف": "Payment Status",
+    "دفتر اليومية": "Journal", "دفتر الأستاذ": "General Ledger", "ميزان المراجعة": "Trial Balance",
+    "قائمة الدخل": "Income Statement", "الميزانية العمومية": "Balance Sheet", "كشف حساب": "Account Statement",
+    "اختر الحساب": "Choose account", "بيان القيد": "Entry Description",
+    "إضافة سطر": "Add Line", "حفظ القيد": "Save Entry",
+    "القيد غير متوازن: إجمالي المدين يجب أن يساوي إجمالي الدائن": "Unbalanced entry: total debit must equal total credit",
+    "تم حفظ القيد بنجاح ✅": "Journal entry saved ✅",
+    "لا توجد قيود مطابقة": "No matching journal entries",
+    "جاري تحميل القيود...": "Loading journal entries...",
 
   };
   var I18N_KEYS = Object.keys(I18N).sort(function (a, b) { return b.length - a.length; });
@@ -404,7 +437,8 @@
       ["grades", "📊", "الدرجات"], ["fees", "💳", "مدفوعات الرسوم"]
     ]],
     ["المحاسبة", [
-      ["expenses", "📉", "المصروفات"], ["revenues", "📈", "الإيرادات"], ["reports", "📑", "التقارير"]
+      ["expenses", "📉", "المصروفات"], ["revenues", "📈", "الإيرادات"],
+      ["accounts", "🗂️", "دليل الحسابات"], ["journal", "📒", "قيود اليومية"], ["reports", "📑", "التقارير"]
     ]],
     ["المنصة", [["platform", "🏢", "الشركات"]]],
     ["النظام", [["users", "🔐", "المستخدمون والصلاحيات"], ["settings", "⚙️", "الإعدادات"]]]
@@ -569,7 +603,9 @@
         { k: "month", label: "الشهر", type: "month", required: true },
         { k: "base", label: "الراتب الأساسي", type: "number", min: 0 },
         { k: "bonus", label: "المكافآت", type: "number", min: 0 },
-        { k: "deductions", label: "الخصومات", type: "number", min: 0 }
+        { k: "deductions", label: "الخصومات", type: "number", min: 0 },
+        { k: "paid", label: "حالة الصرف", type: "select", options: [["", "لم يتم الصرف بعد"], ["1", "تم صرف الراتب"]] },
+        { k: "paymentMethod", label: "طريقة التحصيل / السداد", type: "select", options: [["نقدي", "نقدي"], ["تحويل بنكي", "تحويل بنكي"], ["بطاقة", "بطاقة"]], allowEmpty: true }
       ],
       compute: function (row) {
         if (!row.base) {
@@ -578,6 +614,7 @@
         }
         row.bonus = row.bonus || 0; row.deductions = row.deductions || 0;
         row.net = row.base + row.bonus - row.deductions;
+        row.paid = row.paid === true || row.paid === "1" || row.paid === 1;
       },
       columns: [
         ["الموظف", function (r) { return "<b>" + esc(nameOf("employees", r.employeeId)) + "</b>"; }],
@@ -713,7 +750,9 @@
       fields: [
         { k: "title", label: "البيان", required: true }, { k: "category", label: "التصنيف", required: true },
         { k: "amount", label: "المبلغ", type: "number", required: true, min: 1 },
-        { k: "date", label: "التاريخ", type: "date", required: true }
+        { k: "date", label: "التاريخ", type: "date", required: true },
+        { k: "paymentMethod", label: "طريقة التحصيل / السداد", type: "select", options: [["نقدي", "نقدي"], ["تحويل بنكي", "تحويل بنكي"], ["بطاقة", "بطاقة"]] },
+        { k: "accountCode", label: "الحساب المحاسبي (التوجيه)", type: "select", allowEmpty: true, options: [["5020", "مصروفات رواتب"], ["5030", "مصروفات إيجار"], ["5040", "مصروفات مرافق"], ["5050", "مصروفات تسويق"], ["5090", "مصروفات أخرى"]] }
       ],
       columns: [
         ["البيان", function (r) { return "<b>" + esc(r.title) + "</b>"; }],
@@ -725,15 +764,36 @@
     revenues: {
       title: "الإيرادات", singular: "إيراد",
       fields: [
-        { k: "title", label: "البيان", required: true }, { k: "source", label: "المصدر", required: true },
+        { k: "title", label: "البيان", required: true },
+        { k: "source", label: "مصدر الإيراد (الإيراد جاي منين؟)", required: true },
         { k: "amount", label: "المبلغ", type: "number", required: true, min: 1 },
-        { k: "date", label: "التاريخ", type: "date", required: true }
+        { k: "date", label: "التاريخ", type: "date", required: true },
+        { k: "paymentMethod", label: "طريقة التحصيل / السداد", type: "select", options: [["نقدي", "نقدي"], ["تحويل بنكي", "تحويل بنكي"], ["بطاقة", "بطاقة"]] },
+        { k: "accountCode", label: "الحساب المحاسبي (التوجيه)", type: "select", allowEmpty: true, options: [["4020", "إيرادات خدمات"], ["4030", "إيرادات رسوم دراسية"], ["4040", "إيرادات أخرى"], ["4010", "إيرادات المبيعات (من فواتير البيع)"]] }
       ],
       columns: [
         ["البيان", function (r) { return "<b>" + esc(r.title) + "</b>"; }],
         ["المصدر", function (r) { return badge(r.source, "b-violet"); }],
         ["المبلغ", function (r) { return money(r.amount); }],
         ["التاريخ", function (r) { return esc(r.date); }]
+      ]
+    },
+    accounts: {
+      title: "دليل الحسابات", singular: "حساب",
+      filter: { field: "type", label: "كل الأنواع", options: [["asset", "أصول"], ["liability", "خصوم"], ["equity", "حقوق ملكية"], ["revenue", "إيرادات"], ["expense", "مصروفات"]] },
+      fields: [
+        { k: "code", label: "كود الحساب", required: true },
+        { k: "nameAr", label: "اسم الحساب بالعربي", required: true },
+        { k: "nameEn", label: "اسم الحساب بالإنجليزي" },
+        { k: "type", label: "نوع الحساب", type: "select", required: true, options: [["asset", "أصول"], ["liability", "خصوم"], ["equity", "حقوق ملكية"], ["revenue", "إيرادات"], ["expense", "مصروفات"]] },
+        { k: "normalBalance", label: "طبيعة الرصيد", type: "select", required: true, options: [["debit", "مدين"], ["credit", "دائن"]] }
+      ],
+      columns: [
+        ["الكود", function (r) { return "<b>" + esc(r.code) + "</b>"; }],
+        ["الحساب", function (r) { return "<b>" + esc(lang === "en" ? (r.nameEn || r.nameAr) : r.nameAr) + "</b>"; }],
+        ["النوع", function (r) { return badge({ asset: "أصول", liability: "خصوم", equity: "حقوق ملكية", revenue: "إيرادات", expense: "مصروفات" }[r.type] || r.type, "b-info"); }],
+        ["طبيعة الرصيد", function (r) { return badge(r.normalBalance === "credit" ? "دائن" : "مدين", r.normalBalance === "credit" ? "b-violet" : "b-ok"); }],
+        ["النظام", function (r) { return badge(r.isSystem ? "حساب نظامي" : "حساب مضاف", r.isSystem ? "b-muted" : "b-warn"); }]
       ]
     },
     users: {
@@ -1178,7 +1238,7 @@
     var search = document.getElementById("top-search");
     search.addEventListener("input", function () {
       state.search = search.value;
-      if (state.page === "dashboard" || state.page === "settings" || state.page === "reports" || state.page === "platform") {
+      if (state.page === "dashboard" || state.page === "settings" || state.page === "reports" || state.page === "platform" || state.page === "journal") {
         state.page = currentUser() && currentUser().role === "superadmin" ? "platform" : "products";
       }
       var content = document.getElementById("content");
@@ -1196,6 +1256,7 @@
     if (state.page === "sales") return invoicesHtml("sales");
     if (state.page === "purchases") return invoicesHtml("purchases");
     if (state.page === "reports") return reportsHtml();
+    if (state.page === "journal") return journalHtml();
     if (state.page === "settings") return settingsHtml();
     return moduleHtml(state.page);
   }
@@ -1204,6 +1265,7 @@
     if (state.page === "dashboard") { drawCharts(); bindDashboard(); return; }
     if (state.page === "sales" || state.page === "purchases") { bindInvoices(state.page); return; }
     if (state.page === "reports") { bindReports(); return; }
+    if (state.page === "journal") { bindJournal(); return; }
     if (state.page === "settings") { bindSettings(); return; }
     bindModule(state.page);
   }
@@ -1374,6 +1436,7 @@
     });
     var html = "";
     if (key === "expenses" || key === "revenues") html += accountingSummaryHtml();
+    if (key === "revenues") html += revenueSourcesHtml();
     if (key === "payroll") {
       html += '<div class="kpis">' + kpiCard("💵", money(sum(rows, function (r) { return r.net; })), "إجمالي صافي الرواتب المعروضة") +
         kpiCard("👥", rows.length, "عدد الموظفين") + "</div>";
@@ -1838,6 +1901,223 @@
         return "<tr>" + r.map(function (c) { return "<td>" + c + "</td>"; }).join("") + "</tr>";
       }).join("") + "</tbody></table></div>";
   }
+  function revenueSourcesHtml() {
+    var salesRevenue = sum(db.sales, function (x) { return x.subtotal || 0; });
+    var feesCollected = sum(db.fees, function (x) { return x.amount || 0; });
+    var manual = sum(db.revenues, function (x) { return x.amount || 0; });
+    var bySource = {};
+    db.revenues.forEach(function (r) {
+      var k = r.source || "—";
+      bySource[k] = (bySource[k] || 0) + (r.amount || 0);
+    });
+    var rows = [
+      ["إيراد مبيعات", salesRevenue, "من ح/ العملاء أو الخزينة إلى ح/ إيرادات المبيعات"],
+      ["رسوم دراسية محصلة", feesCollected, "من ح/ الخزينة أو البنك إلى ح/ العملاء"],
+      ["إيرادات مسجلة يدوياً", manual, "من ح/ الخزينة أو البنك إلى ح/ إيرادات حسب المصدر"]
+    ];
+    Object.keys(bySource).forEach(function (k) {
+      rows.push(["المصدر: " + k, bySource[k], ""]);
+    });
+    return '<div class="card"><h3>📈 مصادر الإيرادات وتوجيهها</h3>' +
+      '<div class="table-wrap"><table><thead><tr><th>المصدر</th><th>المبلغ</th><th>التوجيه المحاسبي</th></tr></thead><tbody>' +
+      rows.map(function (r) {
+        return "<tr><td><b>" + esc(r[0]) + "</b></td><td>" + money(r[1]) + "</td><td>" + esc(r[2]) + "</td></tr>";
+      }).join("") + "</tbody></table></div></div>";
+  }
+  function journalHtml() {
+    var html = '<div class="card"><div class="toolbar">' +
+      '<div class="grow"><input id="journal-search" placeholder="🔍 ابحث في القيود..." value="' + esc(state.journalSearch || "") + '"></div>' +
+      '<div class="field" style="margin-bottom:0"><label>من تاريخ</label><input type="date" id="journal-from" value="' + esc(state.journalFrom || "") + '"></div>' +
+      '<div class="field" style="margin-bottom:0"><label>إلى تاريخ</label><input type="date" id="journal-to" value="' + esc(state.journalTo || "") + '"></div>' +
+      '<select id="journal-source"><option value="">كل المصادر</option>' +
+      [["sales", "فواتير البيع"], ["purchases", "فواتير الشراء"], ["expenses", "المصروفات"], ["revenues", "الإيرادات"],
+       ["payroll", "الرواتب"], ["students", "رسوم الطلاب"], ["fees", "تحصيل الرسوم"], ["stockMovements", "تسويات المخزون"], ["manual", "قيد يدوي"]]
+        .map(function (o) {
+          return '<option value="' + o[0] + '"' + (state.journalSource === o[0] ? " selected" : "") + ">" + o[1] + "</option>";
+        }).join("") + "</select>" +
+      '<select id="journal-account"><option value="">كل الحسابات</option>' +
+      (db.accounts || []).slice().sort(function (a, b) { return String(a.code).localeCompare(String(b.code)); })
+        .map(function (a) {
+          return '<option value="' + esc(a.code) + '"' + (state.journalAccount === a.code ? " selected" : "") + ">" +
+            esc(a.code + " — " + (lang === "en" ? (a.nameEn || a.nameAr) : a.nameAr)) + "</option>";
+        }).join("") + "</select>" +
+      (canAction("journal", "create") && canCap("accounting.manual_journal")
+        ? '<button class="btn btn-primary btn-auto" id="journal-add">➕ قيد يدوي جديد</button>' : "") +
+      "</div>";
+    if (journalLoading || !journalData) {
+      html += '<p class="muted">جاري تحميل القيود...</p>';
+    } else if (!journalData.length) {
+      html += emptyHtml("لا توجد قيود مطابقة");
+    } else {
+      var totalDebit = sum(journalData, function (e) { return e.totalDebit || 0; });
+      var totalCredit = sum(journalData, function (e) { return e.totalCredit || 0; });
+      html = '<div class="kpis">' + kpiCard("📒", journalData.length, "قيود اليومية") +
+        kpiCard("⬇️", money(totalDebit), "إجمالي المدين") +
+        kpiCard("⬆️", money(totalCredit), "إجمالي الدائن") + "</div>" + html;
+      html += '<div class="table-wrap"><table><thead><tr><th>رقم القيد</th><th>التاريخ</th><th>البيان / مصدر العملية</th>' +
+        '<th>التوجيه المحاسبي</th><th>مدين</th><th>دائن</th><th>المستند المصدر</th><th>إجراءات</th></tr></thead><tbody>' +
+        journalData.map(function (e) {
+          return "<tr><td><b>" + esc(e.number || "") + "</b><br>" +
+            badge(e.manual ? "قيد يدوي" : "قيد تلقائي", e.manual ? "b-warn" : "b-info") + "</td><td>" + esc(e.date) +
+            "</td><td>" + esc(e.description) + "</td><td>" + esc(e.direction || "") + "</td><td>" + money(e.totalDebit) +
+            "</td><td>" + money(e.totalCredit) + "</td><td>" + esc((e.sourceType || "") + (e.sourceRef ? " / " + e.sourceRef : "")) +
+            '</td><td><div class="actions"><button class="btn btn-sm" data-journal-view="' + e.id + '">👁️ عرض</button>' +
+            (e.manual && canAction("journal", "delete") && canCap("accounting.manual_journal")
+              ? '<button class="btn btn-sm btn-danger" data-journal-del="' + e.id + '">🗑️ حذف</button>' : "") +
+            "</div></td></tr>";
+        }).join("") + "</tbody></table></div>";
+      html += '<p class="muted mt">عدد السجلات: ' + journalData.length + "</p>";
+    }
+    return html + "</div>";
+  }
+  function loadJournal() {
+    if (journalLoading) return;
+    journalLoading = true;
+    window.ERP_API.journal({
+      from: state.journalFrom || "", to: state.journalTo || "",
+      sourceType: state.journalSource || "", account: state.journalAccount || "", q: state.journalSearch || ""
+    }).then(function (data) {
+      journalData = data;
+      journalLoading = false;
+      if (state.page === "journal") refreshContent();
+    }).catch(function (err) {
+      journalLoading = false;
+      journalData = [];
+      toast(err.message, true);
+      if (state.page === "journal") refreshContent();
+    });
+  }
+  function openJournalEntry(entry) {
+    if (!entry) return;
+    openModal(modalHead("📒 قيد يومية " + esc(entry.number || "")) +
+      "<p><b>" + esc(entry.description) + "</b></p>" +
+      '<p class="muted">التاريخ: ' + esc(entry.date) + " • المستند المصدر: " +
+      esc((entry.sourceType || "") + (entry.sourceRef ? " / " + entry.sourceRef : "")) + "</p>" +
+      '<p><b>التوجيه المحاسبي:</b> ' + esc(entry.direction || "") + "</p>" +
+      '<div class="table-wrap"><table><thead><tr><th>الكود</th><th>الحساب</th><th>مدين</th><th>دائن</th><th>ملاحظة</th></tr></thead><tbody>' +
+      (entry.lines || []).map(function (l) {
+        return "<tr><td>" + esc(l.accountCode) + "</td><td><b>" +
+          esc(lang === "en" ? l.accountNameEn : l.accountNameAr) + "</b></td><td>" +
+          (l.debit ? money(l.debit) : "—") + "</td><td>" + (l.credit ? money(l.credit) : "—") +
+          "</td><td>" + esc(l.memo || "") + "</td></tr>";
+      }).join("") +
+      '</tbody><tfoot><tr><td colspan="2"><b>الإجمالي</b></td><td><b>' + money(entry.totalDebit) +
+      "</b></td><td><b>" + money(entry.totalCredit) + '</b></td><td></td></tr></tfoot></table></div>' +
+      '<div class="modal-foot"><button type="button" class="btn" data-close>إغلاق</button></div>', true);
+    document.querySelectorAll("[data-close]").forEach(function (b) { b.addEventListener("click", closeModal); });
+  }
+  function openManualJournal() {
+    var accounts = (db.accounts || []).slice().sort(function (a, b) { return String(a.code).localeCompare(String(b.code)); });
+    function lineHtml() {
+      return '<div class="form-flex journal-line">' +
+        '<div class="field"><label>الحساب</label><select class="jl-account">' +
+        accounts.map(function (a) {
+          return '<option value="' + esc(a.code) + '">' + esc(a.code + " — " + (lang === "en" ? (a.nameEn || a.nameAr) : a.nameAr)) + "</option>";
+        }).join("") + "</select></div>" +
+        '<div class="field"><label>مدين</label><input type="number" step="any" min="0" class="jl-debit" value="0"></div>' +
+        '<div class="field"><label>دائن</label><input type="number" step="any" min="0" class="jl-credit" value="0"></div>' +
+        '<div class="field"><label>ملاحظة</label><input type="text" class="jl-memo"></div></div>';
+    }
+    openModal(modalHead("➕ قيد يدوي جديد") +
+      '<div class="err" id="form-err"></div>' +
+      '<div class="form-flex"><div class="field"><label>التاريخ *</label><input type="date" id="je-date" value="' + today() + '"></div>' +
+      '<div class="field"><label>بيان القيد *</label><input type="text" id="je-desc"></div>' +
+      '<div class="field"><label>المستند المصدر</label><input type="text" id="je-ref"></div></div>' +
+      '<div id="je-lines">' + lineHtml() + lineHtml() + "</div>" +
+      '<p><b>إجمالي المدين:</b> <span id="je-total-debit">0</span> • <b>إجمالي الدائن:</b> <span id="je-total-credit">0</span></p>' +
+      '<div class="modal-foot"><button type="button" class="btn" id="je-add-line">➕ إضافة سطر</button>' +
+      '<button type="button" class="btn btn-primary" id="je-save">💾 حفظ القيد</button>' +
+      '<button type="button" class="btn" data-close>إلغاء</button></div>', true);
+    document.querySelectorAll("[data-close]").forEach(function (b) { b.addEventListener("click", closeModal); });
+    function totals() {
+      var debit = 0, credit = 0;
+      document.querySelectorAll(".journal-line").forEach(function (row) {
+        debit += Number(row.querySelector(".jl-debit").value) || 0;
+        credit += Number(row.querySelector(".jl-credit").value) || 0;
+      });
+      document.getElementById("je-total-debit").textContent = money(debit);
+      document.getElementById("je-total-credit").textContent = money(credit);
+      return { debit: debit, credit: credit };
+    }
+    function bindTotals() {
+      document.querySelectorAll(".jl-debit, .jl-credit").forEach(function (i) {
+        i.addEventListener("input", totals);
+      });
+    }
+    bindTotals();
+    document.getElementById("je-add-line").addEventListener("click", function () {
+      var wrap = document.createElement("div");
+      wrap.innerHTML = trHtml(lineHtml());
+      document.getElementById("je-lines").appendChild(wrap.firstChild);
+      bindTotals();
+    });
+    document.getElementById("je-save").addEventListener("click", function () {
+      var lines = [];
+      document.querySelectorAll(".journal-line").forEach(function (row) {
+        lines.push({
+          accountCode: row.querySelector(".jl-account").value,
+          debit: Number(row.querySelector(".jl-debit").value) || 0,
+          credit: Number(row.querySelector(".jl-credit").value) || 0,
+          memo: row.querySelector(".jl-memo").value.trim()
+        });
+      });
+      var t = totals();
+      var errBox = document.getElementById("form-err");
+      if (!document.getElementById("je-desc").value.trim() || t.debit <= 0 || Math.abs(t.debit - t.credit) > 0.01) {
+        errBox.textContent = t("القيد غير متوازن: إجمالي المدين يجب أن يساوي إجمالي الدائن");
+        errBox.classList.add("show");
+        return;
+      }
+      window.ERP_API.createJournal({
+        date: document.getElementById("je-date").value,
+        description: document.getElementById("je-desc").value.trim(),
+        sourceRef: document.getElementById("je-ref").value.trim(),
+        lines: lines
+      }).then(function () {
+        closeModal();
+        journalData = null;
+        refreshContent();
+        toast("تم حفظ القيد بنجاح ✅");
+      }).catch(function (err) {
+        errBox.textContent = err.message;
+        errBox.classList.add("show");
+        toast(err.message, true);
+      });
+    });
+  }
+  function bindJournal() {
+    if (!journalData) loadJournal();
+    function reload() { journalData = null; refreshContent(); }
+    var search = document.getElementById("journal-search");
+    if (search) search.addEventListener("input", function () {
+      state.journalSearch = search.value;
+      reload();
+      var again = document.getElementById("journal-search");
+      if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); }
+    });
+    [["journal-from", "journalFrom"], ["journal-to", "journalTo"],
+     ["journal-source", "journalSource"], ["journal-account", "journalAccount"]].forEach(function (pair) {
+      var el = document.getElementById(pair[0]);
+      if (el) el.addEventListener("change", function () { state[pair[1]] = el.value; reload(); });
+    });
+    var add = document.getElementById("journal-add");
+    if (add) add.addEventListener("click", openManualJournal);
+    document.querySelectorAll("[data-journal-view]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        openJournalEntry((journalData || []).find(function (e) { return e.id === b.dataset.journalView; }));
+      });
+    });
+    document.querySelectorAll("[data-journal-del]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        window.ERP_API.deleteJournal(b.dataset.journalDel).then(function () {
+          journalData = null;
+          refreshContent();
+          toast("تم الحذف بنجاح");
+        }).catch(function (err) { toast(err.message, true); });
+      });
+    });
+  }
+
   function reportsHtml() {
     var r = reportRange();
     if (!allowedReports.length) {
@@ -1859,6 +2139,13 @@
       '<div class="toolbar" style="margin-bottom:0">' +
       '<div class="field" style="margin-bottom:0"><label>من تاريخ</label><input type="date" id="rep-from" value="' + esc(r.from) + '"></div>' +
       '<div class="field" style="margin-bottom:0"><label>إلى تاريخ</label><input type="date" id="rep-to" value="' + esc(r.to) + '"></div>' +
+      '<div class="field" style="margin-bottom:0"><label>اختر الحساب</label><select id="rep-account">' +
+      '<option value="">كل الحسابات</option>' +
+      (db.accounts || []).slice().sort(function (a, b) { return String(a.code).localeCompare(String(b.code)); })
+        .map(function (a) {
+          return '<option value="' + esc(a.code) + '"' + (state.reportAccount === a.code ? " selected" : "") + ">" +
+            esc(a.code + " — " + (lang === "en" ? (a.nameEn || a.nameAr) : a.nameAr)) + "</option>";
+        }).join("") + "</select></div>" +
       '<button class="btn btn-auto" id="rep-clear">عرض الكل</button></div>';
     Object.keys(grouped).forEach(function (category) {
       var label = categories[category] ? (lang === "en" ? categories[category].labelEn : categories[category].labelAr) : category;
@@ -1928,7 +2215,7 @@
     if (!state.reportType || reportLoading) return;
     reportLoading = true;
     var type = state.reportType;
-    window.ERP_API.report(type, state.reportFrom || "", state.reportTo || "").then(function (data) {
+    window.ERP_API.report(type, state.reportFrom || "", state.reportTo || "", state.reportAccount || "").then(function (data) {
       reportData = data;
       reportLoading = false;
       if (state.page === "reports" && state.reportType === type) refreshContent();
@@ -1948,7 +2235,7 @@
       toast("تاريخ البداية يجب أن يكون قبل تاريخ النهاية", true);
       return;
     }
-    window.ERP_API.report(type, from, to).then(function (data) {
+    window.ERP_API.report(type, from, to, state.reportAccount || "").then(function (data) {
       var rows = [data.columns.map(function (c) { return lang === "en" ? c.labelEn : c.labelAr; })]
         .concat((data.rows || []).map(function (row) {
           return data.columns.map(function (c) { return row[c.key] === null || row[c.key] === undefined ? "" : row[c.key]; });
@@ -1990,6 +2277,11 @@
       reportData = null;
       refreshContent();
     });
+    var repAccount = document.getElementById("rep-account");
+    if (repAccount) repAccount.addEventListener("change", function () {
+      state.reportAccount = repAccount.value;
+      if (state.reportShown) { reportData = null; refreshContent(); }
+    });
     ["rep-from", "rep-to"].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) el.addEventListener("change", function () {
@@ -2013,7 +2305,7 @@
     purchases: "فواتير الشراء", employees: "الموظفون", departments: "الأقسام", attendance: "الحضور",
     payroll: "الرواتب", tasks: "المهام", projects: "المشاريع", students: "الطلاب", teachers: "المعلمون",
     classes: "الفصول", grades: "الدرجات", fees: "مدفوعات الرسوم", expenses: "المصروفات",
-    revenues: "الإيرادات", reports: "التقارير", users: "المستخدمون", settings: "الإعدادات", activity: "الأنشطة"
+    revenues: "الإيرادات", accounts: "دليل الحسابات", journal: "قيود اليومية", reports: "التقارير", users: "المستخدمون", settings: "الإعدادات", activity: "الأنشطة"
   };
   var MODULE_GROUP_LABELS = {
     overview: "التقارير والأنشطة", inventory: "المخزون", sales: "المبيعات والعملاء",

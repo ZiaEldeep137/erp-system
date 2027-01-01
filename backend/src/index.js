@@ -8,6 +8,7 @@ const nodemailer = require("nodemailer");
 const { models, COLLECTIONS } = require("./models");
 const { seedIfEmpty, resetCompanyData, importCompanyData } = require("./seed");
 const { MODULES, ACTIONS, ACTIVITIES, ACTIVITY_MODULES, COMPANY_ROLES, can, canCapability, canReport, allowedReports, REPORT_TYPES, sanitizeCustomPermissions, effectivePermissions, catalog } = require("./permissions");
+const { ensureChart, syncJournalForSource, removeJournalForSource, accountBalances, buildEntry, nextEntryNumber, newEntryId, round2 } = require("./accounting");
 
 const app = express();
 const JWT_SECRET = process.env.JWT_SECRET || "dev-secret-change-me";
@@ -545,6 +546,7 @@ app.post("/api/platform/companies", requireDb, auth, requireRole(["superadmin"])
     taxRate: 14, theme: "dark", whatsapp: company.phone || "",
     logo: company.logo || "", primaryColor: company.primaryColor
   });
+  await ensureChart(companyId);
   const admin = await models.users.create({
     _id: newId("usr"), companyId, name: String(body.adminName || "مدير الشركة").trim(),
     email: adminEmail, passwordHash: await bcrypt.hash(String(body.adminPassword), 10),
@@ -588,6 +590,7 @@ app.delete("/api/platform/companies/:id", requireDb, auth, requireRole(["superad
   for (const collection of COLLECTIONS) {
     await models[collection].deleteMany({ companyId: company._id });
   }
+  await models.journalEntries.deleteMany({ companyId: company._id });
   await models.settings.deleteMany({ companyId: company._id });
   await company.deleteOne();
   res.json({ ok: true, id: req.params.id });
@@ -1114,6 +1117,126 @@ async function buildReport(req, type) {
       rows,
       chart: { labels: byClass.map((g) => g.key), values: byClass.map((g) => g.value) } };
   }
+  if (["journal", "ledger", "trial_balance", "income_statement", "balance_sheet", "account_statement"].includes(type)) {
+    const balances = await accountBalances(companyId, from, to);
+    const allBalances = await accountBalances(companyId, "", to);
+    let entries = await models.journalEntries.find({ companyId }).sort({ date: 1, createdAt: 1 }).lean();
+    entries = entries.filter((e) => (!from || (e.date || "") >= from) && (!to || (e.date || "") <= to));
+    const typeAr = { asset: "أصول", liability: "خصوم", equity: "حقوق ملكية", revenue: "إيرادات", expense: "مصروفات", other: "أخرى" };
+    if (type === "journal") {
+      const rows = [];
+      entries.forEach((e) => (e.lines || []).forEach((l) => rows.push({
+        number: e.number || "", date: e.date, description: e.description, direction: e.direction || "",
+        account: l.accountCode + " — " + l.accountNameAr, debit: l.debit || 0, credit: l.credit || 0,
+        source: (e.sourceType || "") + (e.sourceRef ? " / " + e.sourceRef : "")
+      })));
+      return { ...base,
+        summary: [card("عدد القيود", "Journal Entries", entries.length),
+          card("إجمالي المدين", "Total Debit", round2(rows.reduce((a, r) => a + r.debit, 0)), true),
+          card("إجمالي الدائن", "Total Credit", round2(rows.reduce((a, r) => a + r.credit, 0)), true)],
+        columns: [col("number", "رقم القيد", "Entry No."), col("date", "التاريخ", "Date"),
+          col("description", "البيان / مصدر العملية", "Description / Source"),
+          col("direction", "التوجيه المحاسبي", "Accounting Direction"),
+          col("account", "الحساب", "Account"), col("debit", "مدين", "Debit", true),
+          col("credit", "دائن", "Credit", true), col("source", "المستند المصدر", "Source Document")],
+        rows };
+    }
+    if (type === "ledger" || type === "account_statement") {
+      const wanted = req.query.account || "";
+      const rows = [];
+      const running = {};
+      const opening = {};
+      if (from) {
+        const before = await models.journalEntries.find({ companyId }).lean();
+        before.filter((e) => (e.date || "") < from).forEach((e) => (e.lines || []).forEach((l) => {
+          opening[l.accountCode] = round2((opening[l.accountCode] || 0) + (l.debit || 0) - (l.credit || 0));
+        }));
+      }
+      entries.forEach((e) => (e.lines || []).forEach((l) => {
+        if (wanted && l.accountCode !== wanted) return;
+        if (running[l.accountCode] === undefined) running[l.accountCode] = opening[l.accountCode] || 0;
+        running[l.accountCode] = round2(running[l.accountCode] + (l.debit || 0) - (l.credit || 0));
+        rows.push({
+          account: l.accountCode + " — " + l.accountNameAr, date: e.date, number: e.number || "",
+          description: e.description, debit: l.debit || 0, credit: l.credit || 0,
+          balance: running[l.accountCode],
+          balanceSide: running[l.accountCode] >= 0 ? "مدين" : "دائن"
+        });
+      }));
+      const accountInfo = wanted ? balances.find((a) => a.code === wanted) : null;
+      return { ...base,
+        titleAr: type === "ledger" ? "دفتر الأستاذ" + (accountInfo ? " — " + accountInfo.nameAr : "") : "كشف حساب" + (accountInfo ? " — " + accountInfo.nameAr : ""),
+        summary: [card("عدد الحركات", "Movements", rows.length),
+          card("إجمالي المدين", "Total Debit", round2(rows.reduce((a, r) => a + r.debit, 0)), true),
+          card("إجمالي الدائن", "Total Credit", round2(rows.reduce((a, r) => a + r.credit, 0)), true),
+          card("الرصيد الختامي", "Closing Balance", accountInfo ? accountInfo.balance : null, true)],
+        columns: [col("account", "الحساب", "Account"), col("date", "التاريخ", "Date"),
+          col("number", "رقم القيد", "Entry No."), col("description", "البيان", "Description"),
+          col("debit", "مدين", "Debit", true), col("credit", "دائن", "Credit", true),
+          col("balance", "الرصيد الجاري", "Running Balance", true), col("balanceSide", "طبيعة الرصيد", "Balance Side")],
+        rows };
+    }
+    if (type === "trial_balance") {
+      const rows = balances.filter((a) => a.debit || a.credit).map((a) => ({
+        code: a.code, account: a.nameAr, type: typeAr[a.type] || a.type,
+        debit: a.debit, credit: a.credit,
+        balanceDebit: a.debit > a.credit ? round2(a.debit - a.credit) : 0,
+        balanceCredit: a.credit > a.debit ? round2(a.credit - a.debit) : 0
+      }));
+      const totalDebit = round2(rows.reduce((a, r) => a + r.balanceDebit, 0));
+      const totalCredit = round2(rows.reduce((a, r) => a + r.balanceCredit, 0));
+      return { ...base,
+        summary: [card("إجمالي الأرصدة المدينة", "Total Debit Balances", totalDebit, true),
+          card("إجمالي الأرصدة الدائنة", "Total Credit Balances", totalCredit, true),
+          card("الفرق (يجب أن يكون صفراً)", "Difference (must be zero)", round2(totalDebit - totalCredit), true)],
+        columns: [col("code", "الكود", "Code"), col("account", "الحساب", "Account"),
+          col("type", "النوع", "Type"), col("debit", "إجمالي مدين", "Total Debit", true),
+          col("credit", "إجمالي دائن", "Total Credit", true),
+          col("balanceDebit", "رصيد مدين", "Debit Balance", true),
+          col("balanceCredit", "رصيد دائن", "Credit Balance", true)],
+        rows };
+    }
+    if (type === "income_statement") {
+      const revenueRows = balances.filter((a) => a.type === "revenue" && (a.debit || a.credit))
+        .map((a) => ({ item: a.code + " — " + a.nameAr, kind: "إيراد", value: round2(a.credit - a.debit) }));
+      const expenseRows = balances.filter((a) => a.type === "expense" && (a.debit || a.credit))
+        .map((a) => ({ item: a.code + " — " + a.nameAr, kind: "مصروف", value: round2(a.debit - a.credit) }));
+      const totalRevenue = round2(revenueRows.reduce((a, r) => a + r.value, 0));
+      const totalExpense = round2(expenseRows.reduce((a, r) => a + r.value, 0));
+      const net = round2(totalRevenue - totalExpense);
+      return { ...base,
+        summary: [card("إجمالي الإيرادات", "Total Revenue", totalRevenue, true),
+          card("إجمالي المصروفات", "Total Expenses", totalExpense, true),
+          card("صافي الربح / الخسارة", "Net Profit / Loss", net, true)],
+        columns: [col("item", "الحساب", "Account"), col("kind", "النوع", "Type"), col("value", "القيمة", "Value", true)],
+        rows: revenueRows.concat(expenseRows).concat([{ item: "صافي الربح / الخسارة", kind: "النتيجة", value: net }]),
+        chart: { labels: ["الإيرادات", "المصروفات", "الصافي"], values: [totalRevenue, totalExpense, net], money: true } };
+    }
+    if (type === "balance_sheet") {
+      const assetRows = allBalances.filter((a) => a.type === "asset" && (a.debit || a.credit))
+        .map((a) => ({ item: a.code + " — " + a.nameAr, side: "أصول", value: round2(a.debit - a.credit) }));
+      const liabilityRows = allBalances.filter((a) => a.type === "liability" && (a.debit || a.credit))
+        .map((a) => ({ item: a.code + " — " + a.nameAr, side: "خصوم", value: round2(a.credit - a.debit) }));
+      const equityRows = allBalances.filter((a) => a.type === "equity" && (a.debit || a.credit))
+        .map((a) => ({ item: a.code + " — " + a.nameAr, side: "حقوق ملكية", value: round2(a.credit - a.debit) }));
+      const revenueTotal = round2(allBalances.filter((a) => a.type === "revenue").reduce((a, x) => a + x.credit - x.debit, 0));
+      const expenseTotal = round2(allBalances.filter((a) => a.type === "expense").reduce((a, x) => a + x.debit - x.credit, 0));
+      const netIncome = round2(revenueTotal - expenseTotal);
+      const totalAssets = round2(assetRows.reduce((a, r) => a + r.value, 0));
+      const totalLiabilities = round2(liabilityRows.reduce((a, r) => a + r.value, 0));
+      const totalEquity = round2(equityRows.reduce((a, r) => a + r.value, 0) + netIncome);
+      return { ...base,
+        summary: [card("إجمالي الأصول", "Total Assets", totalAssets, true),
+          card("إجمالي الخصوم", "Total Liabilities", totalLiabilities, true),
+          card("حقوق الملكية + صافي الدخل", "Equity + Net Income", totalEquity, true),
+          card("الفرق (يجب أن يكون صفراً)", "Difference (must be zero)", round2(totalAssets - totalLiabilities - totalEquity), true)],
+        columns: [col("item", "الحساب", "Account"), col("side", "الجانب", "Side"), col("value", "القيمة", "Value", true)],
+        rows: assetRows.concat(liabilityRows, equityRows,
+          [{ item: "صافي دخل الفترة (إيرادات - مصروفات)", side: "حقوق ملكية", value: netIncome }]),
+        chart: { labels: ["الأصول", "الخصوم", "حقوق الملكية"], values: [totalAssets, totalLiabilities, totalEquity], money: true } };
+    }
+  }
+
   return null;
 }
 
@@ -1141,6 +1264,104 @@ app.get("/api/reports/:type", requireDb, auth, async (req, res) => {
     return res.send("\uFEFF" + lines.join("\n"));
   }
   res.json(report);
+});
+
+
+function journalGuard(action) {
+  return function (req, res, next) {
+    if (req.user.role === "superadmin") return res.status(403).json({ error: "Super admin uses platform endpoints" });
+    if (!(req.company.enabledModules || []).includes("journal")) {
+      return res.status(403).json({ error: "Module journal is not enabled for your company" });
+    }
+    if (!can(req.user, "journal", action, req.company)) {
+      return res.status(403).json({ error: "Forbidden: you cannot " + action + " journal" });
+    }
+    next();
+  };
+}
+
+function publicEntry(entry) {
+  const out = entry && entry.toJSON ? entry.toJSON() : { ...(entry || {}) };
+  if (out._id && !out.id) out.id = out._id;
+  delete out._id;
+  delete out.createdAt;
+  delete out.updatedAt;
+  return out;
+}
+
+app.get("/api/journal", requireDb, auth, journalGuard("view"), async (req, res) => {
+  await ensureChart(req.user.companyId);
+  let entries = await models.journalEntries.find({ companyId: req.user.companyId }).sort({ date: -1, createdAt: -1 }).lean();
+  const from = req.query.from || "";
+  const to = req.query.to || "";
+  const sourceType = req.query.sourceType || "";
+  const account = req.query.account || "";
+  const q = String(req.query.q || "").trim().toLowerCase();
+  entries = entries.filter((e) =>
+    (!from || (e.date || "") >= from) && (!to || (e.date || "") <= to) &&
+    (!sourceType || e.sourceType === sourceType) &&
+    (!account || (e.lines || []).some((l) => l.accountCode === account)) &&
+    (!q || JSON.stringify(e).toLowerCase().includes(q)));
+  res.json(entries.map(publicEntry));
+});
+
+app.get("/api/journal/:id", requireDb, auth, journalGuard("view"), async (req, res) => {
+  const entry = await models.journalEntries.findOne({ _id: req.params.id, companyId: req.user.companyId }).lean();
+  if (!entry) return res.status(404).json({ error: "Not found" });
+  res.json(publicEntry(entry));
+});
+
+app.post("/api/journal", requireDb, auth, journalGuard("create"), requireCapability("accounting.manual_journal"), async (req, res) => {
+  const body = req.body || {};
+  const chart = await ensureChart(req.user.companyId);
+  const chartByCode = Object.fromEntries(chart.map((a) => [a.code, a]));
+  const rawLines = Array.isArray(body.lines) ? body.lines : [];
+  if (rawLines.length < 2) return res.status(400).json({ error: "Manual journal entry needs at least two lines" });
+  for (const line of rawLines) {
+    if (!chartByCode[line.accountCode]) {
+      return res.status(400).json({ error: "Unknown account code: " + line.accountCode });
+    }
+    const debit = Number(line.debit) || 0;
+    const credit = Number(line.credit) || 0;
+    if (debit < 0 || credit < 0 || (debit > 0 && credit > 0) || (debit === 0 && credit === 0)) {
+      return res.status(400).json({ error: "Each journal line must have either a debit or a credit amount" });
+    }
+  }
+  const totalDebit = round2(rawLines.reduce((a, l) => a + (Number(l.debit) || 0), 0));
+  const totalCredit = round2(rawLines.reduce((a, l) => a + (Number(l.credit) || 0), 0));
+  if (totalDebit <= 0 || Math.abs(totalDebit - totalCredit) > 0.01) {
+    return res.status(400).json({
+      error: "قيد غير متوازن: إجمالي المدين " + totalDebit + " لا يساوي إجمالي الدائن " + totalCredit +
+        " / Unbalanced entry: total debit must equal total credit"
+    });
+  }
+  let entry;
+  try {
+    entry = buildEntry({
+      date: body.date || new Date().toISOString().slice(0, 10),
+      description: String(body.description || "قيد يومية يدوي").trim(),
+      sourceType: "manual", sourceId: "", sourceRef: String(body.sourceRef || "").trim(), manual: true,
+      lines: rawLines.map((l) => [l.accountCode, Number(l.debit) || 0, Number(l.credit) || 0, String(l.memo || "")])
+    }, chartByCode);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+  const created = await models.journalEntries.create({
+    _id: newEntryId(), companyId: req.user.companyId,
+    number: await nextEntryNumber(req.user.companyId),
+    createdBy: req.user.email, ...entry
+  });
+  res.status(201).json(publicEntry(created.toObject()));
+});
+
+app.delete("/api/journal/:id", requireDb, auth, journalGuard("delete"), requireCapability("accounting.manual_journal"), async (req, res) => {
+  const entry = await models.journalEntries.findOne({ _id: req.params.id, companyId: req.user.companyId });
+  if (!entry) return res.status(404).json({ error: "Not found" });
+  if (!entry.manual) {
+    return res.status(400).json({ error: "Automatic journal entries cannot be deleted directly; edit or delete the source document" });
+  }
+  await entry.deleteOne();
+  res.json({ ok: true, id: req.params.id });
 });
 
 app.put("/api/settings", requireDb, auth, async (req, res) => {
@@ -1229,6 +1450,10 @@ function collectionGuard(action) {
         !canCapability(req.user, "inventory.adjust_stock", req.company)) {
       return res.status(403).json({ error: "Forbidden: missing capability inventory.adjust_stock" });
     }
+    if (collection === "accounts" && action !== "view" &&
+        !canCapability(req.user, "accounting.manage_accounts", req.company)) {
+      return res.status(403).json({ error: "Forbidden: missing capability accounting.manage_accounts" });
+    }
     if (collection === "sales" && action === "delete" &&
         !canCapability(req.user, "sales.delete_invoice", req.company)) {
       return res.status(403).json({ error: "Forbidden: missing capability sales.delete_invoice" });
@@ -1293,6 +1518,32 @@ app.post("/api/:collection", requireDb, auth, collectionGuard("create"), async (
   if (collection === "users" && doc.avatar && String(doc.avatar).length > 280000) {
     return res.status(400).json({ error: "Avatar image is too large" });
   }
+  if (collection === "revenues" && !String(doc.source || "").trim()) {
+    return res.status(400).json({ error: "مصدر الإيراد مطلوب: الإيراد جاي منين؟ / Revenue source is required" });
+  }
+  if (collection === "expenses" && !String(doc.category || "").trim()) {
+    return res.status(400).json({ error: "تصنيف المصروف مطلوب للتوجيه المحاسبي / Expense category is required" });
+  }
+  if ((collection === "revenues" || collection === "expenses") && !(Number(doc.amount) > 0)) {
+    return res.status(400).json({ error: "Amount must be greater than zero" });
+  }
+  if (collection === "accounts") {
+    doc.code = String(doc.code || "").trim();
+    doc.nameAr = String(doc.nameAr || doc.name || "").trim();
+    doc.nameEn = String(doc.nameEn || doc.nameAr).trim();
+    doc.name = doc.nameAr;
+    if (!doc.code || !doc.nameAr) return res.status(400).json({ error: "Account code and Arabic name are required" });
+    if (!["asset", "liability", "equity", "revenue", "expense"].includes(doc.type)) {
+      return res.status(400).json({ error: "Invalid account type" });
+    }
+    if (!["debit", "credit"].includes(doc.normalBalance)) {
+      doc.normalBalance = ["asset", "expense"].includes(doc.type) ? "debit" : "credit";
+    }
+    doc.isSystem = false;
+    if (await models.accounts.findOne({ companyId: req.user.companyId, code: doc.code })) {
+      return res.status(409).json({ error: "Account code already exists in your company" });
+    }
+  }
   const created = await models[collection].create(doc);
   if (collection === "sales" || collection === "purchases") await applyInvoice(collection, created.toObject(), 1);
   if (collection === "sales") {
@@ -1307,6 +1558,7 @@ app.post("/api/:collection", requireDb, auth, collectionGuard("create"), async (
   }
   if (collection === "fees") await adjustStudentFees(created.studentId, created.amount || 0, req.user.companyId);
   if (collection === "stockMovements") await adjustProductStock(created.productId, created.qty || 0, req.user.companyId);
+  await syncJournalForSource(collection, created.toObject(), req.user.companyId, req.user);
   res.status(201).json(maskDoc(collection, created, req));
 });
 
@@ -1349,6 +1601,26 @@ async function updateHandler(req, res) {
     if (body.password) merged.passwordHash = await bcrypt.hash(body.password, 10);
     delete merged.password;
   }
+  if (collection === "revenues" && !String(merged.source || "").trim()) {
+    return res.status(400).json({ error: "مصدر الإيراد مطلوب: الإيراد جاي منين؟ / Revenue source is required" });
+  }
+  if (collection === "expenses" && !String(merged.category || "").trim()) {
+    return res.status(400).json({ error: "تصنيف المصروف مطلوب للتوجيه المحاسبي / Expense category is required" });
+  }
+  if (collection === "accounts") {
+    if (!canCapability(req.user, "accounting.manage_accounts", req.company)) {
+      return res.status(403).json({ error: "Forbidden: missing capability accounting.manage_accounts" });
+    }
+    if (old.isSystem && merged.code !== old.code) {
+      return res.status(400).json({ error: "System account code cannot be changed" });
+    }
+    merged.nameAr = String(merged.nameAr || merged.name || "").trim();
+    merged.nameEn = String(merged.nameEn || merged.nameAr).trim();
+    merged.name = merged.nameAr;
+    merged.isSystem = !!old.isSystem;
+    const dupAccount = await models.accounts.findOne({ companyId: req.user.companyId, code: merged.code, _id: { $ne: old._id } });
+    if (dupAccount) return res.status(409).json({ error: "Account code already exists in your company" });
+  }
   if (collection === "sales" || collection === "purchases") await applyInvoice(collection, old, -1);
   if (collection === "fees") await adjustStudentFees(old.studentId, -(old.amount || 0), req.user.companyId);
   if (collection === "stockMovements") await adjustProductStock(old.productId, -(old.qty || 0), req.user.companyId);
@@ -1357,6 +1629,7 @@ async function updateHandler(req, res) {
   if (collection === "sales" || collection === "purchases") await applyInvoice(collection, existing.toObject(), 1);
   if (collection === "fees") await adjustStudentFees(existing.studentId, existing.amount || 0, req.user.companyId);
   if (collection === "stockMovements") await adjustProductStock(existing.productId, existing.qty || 0, req.user.companyId);
+  await syncJournalForSource(collection, existing.toObject(), req.user.companyId, req.user);
   res.json(maskDoc(collection, existing, req));
 }
 
@@ -1377,10 +1650,14 @@ app.delete("/api/:collection/:id", requireDb, auth, collectionGuard("delete"), a
     return res.status(403).json({ error: "Forbidden: missing capability attendance.approve" });
   }
   const old = existing.toObject();
+  if (collection === "accounts" && old.isSystem) {
+    return res.status(400).json({ error: "System accounts cannot be deleted" });
+  }
   if (collection === "sales" || collection === "purchases") await applyInvoice(collection, old, -1);
   if (collection === "fees") await adjustStudentFees(old.studentId, -(old.amount || 0), req.user.companyId);
   if (collection === "stockMovements") await adjustProductStock(old.productId, -(old.qty || 0), req.user.companyId);
   await existing.deleteOne();
+  await removeJournalForSource(collection, old._id, req.user.companyId);
   res.json({ ok: true, id: req.params.id });
 });
 

@@ -99,6 +99,10 @@ On first connection to an empty database, the backend auto-seeds the three demo 
 - Fee payments with automatic paid / partial / unpaid status per student
 
 ### Accounting & Reports Center
+- **Proper double-entry accounting (التوجيه المحاسبي):** per-company chart of accounts (assets/liabilities/equity/revenue/expenses, Arabic + English names, normal balance), seeded by default and editable by accountant/admin/manager
+- **Automatic balanced journal entries** for every financial event, each linked to its source document with a clear Arabic direction (من ح/ ... إلى ح/ ...); editing or deleting the source regenerates/removes its entries, so there are no orphan entries. Manual journal entries by the accountant with debit = credit validation
+- **Revenue sources are explicit:** sales revenue comes from sales invoices, fees revenue from student fee accruals/collections, and every manually recorded revenue must state its source (where did it come from?) and posts to the matching revenue account. The Revenues page shows a source breakdown with its accounting direction
+- **Accounting reports** in the Reports Center (accountant/admin/manager only): journal (دفتر اليومية), general ledger (دفتر الأستاذ), trial balance (ميزان المراجعة), income statement (قائمة الدخل), balance sheet (الميزانية العمومية), account statement (كشف حساب) — each with View / Save CSV / Print
 - Expenses and revenues with a live profit summary
 - **Reports Center, not a data dump:** pick one report from a grouped select (Sales, Inventory, Accounting, Human Resources, School), filter by date range, and only that report renders — summary cards, chart, and table — with **Save / Export CSV** and **Print / PDF** buttons (print view contains only that report, with company name/logo and date)
 - **Each account sees only its own reports:** accountant gets sales/purchases/profit/expenses/revenues/customer & supplier balances; HR gets attendance/payroll/employees/tasks; warehouse gets inventory/low stock/stock movements/warehouse value; sales gets sales/top products/customers; teacher gets grades/fees/students; employee gets own tasks/attendance; admin/manager get all company reports. The server enforces per-report permission (`GET /api/reports/list`, `GET /api/reports/:type`) and custom per-account permissions change report visibility too
@@ -117,6 +121,24 @@ On first connection to an empty database, the backend auto-seeds the three demo 
 - Per-company settings (name, logo, color, currency, tax rate, theme, WhatsApp number)
 - JSON backup export/import and demo data reset scoped to your own company (company admin only)
 - Responsive layout, dark/light theme, Flexbox-only CSS
+
+### Accounting Direction Table (التوجيه المحاسبي لكل عملية)
+
+| Event | Debit (Dr) | Credit (Cr) | Source document |
+| --- | --- | --- | --- |
+| Sales invoice (credit sale) | 1030 Receivables (total) + 4050 Discounts Allowed + 5010 COGS | 4010 Sales Revenue (subtotal) + 2020 VAT Payable + 1040 Inventory (cost) | Sales invoice |
+| Sales invoice (paid) / sale payment | 1010 Cash or 1020 Bank (total) + 4050 Discounts Allowed + 5010 COGS | 4010 Sales Revenue + 2020 VAT Payable + 1040 Inventory | Sales invoice + payment method |
+| Purchase invoice (credit) | 1040 Inventory (subtotal) + 1050 VAT Receivable | 2010 Payables (total) + 4060 Discounts Received | Purchase invoice |
+| Purchase invoice (paid) / purchase payment | 1040 Inventory + 1050 VAT Receivable | 1010 Cash or 1020 Bank (total) + 4060 Discounts Received | Purchase invoice + payment method |
+| Expense | Expense account by category (5020 salaries / 5030 rent / 5040 utilities / 5050 marketing / 5090 other) | 1010 Cash or 1020 Bank | Expense record (category required) |
+| Other / service revenue | 1010 Cash or 1020 Bank | Revenue account by source (4020 services / 4030 fees / 4040 other / 4010 sales) | Revenue record (source required — where did it come from?) |
+| Payroll accrual | 5020 Salaries Expense (net) | 2030 Salaries Payable | Payroll record |
+| Payroll payment (`paid`) | 2030 Salaries Payable | 1010 Cash or 1020 Bank | Payroll record |
+| School fees accrual (student) | 1030 Receivables (feesTotal) | 4030 School Fees Revenue | Student record |
+| Fee collection | 1010 Cash or 1020 Bank | 1030 Receivables | Fee payment |
+| Stock adjustment increase | 1040 Inventory | 5060 Inventory Adjustment | Manual stock movement |
+| Stock adjustment decrease | 5060 Inventory Adjustment | 1040 Inventory | Manual stock movement |
+| Manual journal entry | Lines chosen by accountant | Lines chosen by accountant (must balance) | Manual entry |
 
 ## Architecture
 

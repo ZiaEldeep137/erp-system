@@ -69,10 +69,18 @@ window.ERP_API = (function () {
     updateUserPermissions: function (id, data) { return request("PUT", "/api/users/" + encodeURIComponent(id) + "/permissions", data); },
     exportData: function () { return request("GET", "/api/admin/export"); },
     reportsList: function () { return request("GET", "/api/reports/list"); },
-    report: function (type, from, to) {
+    journal: function (params) {
+      var q = [];
+      Object.keys(params || {}).forEach(function (k) { if (params[k]) q.push(k + "=" + encodeURIComponent(params[k])); });
+      return request("GET", "/api/journal" + (q.length ? "?" + q.join("&") : ""));
+    },
+    createJournal: function (entry) { return request("POST", "/api/journal", entry); },
+    deleteJournal: function (id) { return request("DELETE", "/api/journal/" + encodeURIComponent(id)); },
+    report: function (type, from, to, account) {
       var q = [];
       if (from) q.push("from=" + encodeURIComponent(from));
       if (to) q.push("to=" + encodeURIComponent(to));
+      if (account) q.push("account=" + encodeURIComponent(account));
       return request("GET", "/api/reports/" + encodeURIComponent(type) + (q.length ? "?" + q.join("&") : ""));
     },
     importData: function (data) { return request("POST", "/api/admin/import", data); }

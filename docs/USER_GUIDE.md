@@ -119,3 +119,11 @@
 
 - The **Reports** page shows a **menu** of every report your account may see, grouped by category. Each report has a **👁️ View** button (displays it with a print button) and a **💾 Save** button (downloads CSV immediately, no need to display first). The from/to date filter applies to both. Allowed reports also appear as a sidebar submenu under Reports.
 - **Who grants permissions?** The manager. Open **🔐 Users & Permissions** in the sidebar and click the prominent **🔐 Permissions** button next to any employee. Creating a new account opens the permissions editor automatically after saving. The platform owner can do the same for any company from the Companies page.
+
+
+## Accounting Direction (التوجيه المحاسبي)
+
+- **Chart of Accounts (دليل الحسابات):** every company has its own accounts (cash, bank, receivables, inventory, VAT, payables, salaries payable, loans, capital, retained earnings, sales/service/fees/other revenue, COGS, salaries, rent, utilities, marketing, other expenses). Accountant/admin/manager can add accounts; system accounts cannot be deleted.
+- **Journal Entries (قيود اليومية):** every sale, purchase, expense, revenue, payroll, fee accrual/collection, and stock adjustment posts an automatic balanced entry (debit = credit) showing its source document and direction, e.g. من ح/ العملاء إلى ح/ إيرادات المبيعات. Filter by date/source/account, open an entry to see its lines, or create a manual entry (unbalanced entries are rejected).
+- **Where does revenue come from?** Sales revenue from sales invoices, fees revenue from student fees, and manually recorded revenues must state their source; the Revenues page breaks revenue down by source with its direction.
+- **Accounting reports:** journal, general ledger, trial balance, income statement, balance sheet, and account statement in the Reports Center — accountant/admin/manager only, each with View / Save CSV / Print.

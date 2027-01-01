@@ -1,7 +1,7 @@
 const MODULES = [
   "dashboard", "products", "categories", "warehouses", "stockMovements", "customers", "sales",
   "suppliers", "purchases", "employees", "departments", "attendance", "payroll", "tasks",
-  "projects", "students", "teachers", "classes", "grades", "fees", "expenses", "revenues",
+  "projects", "students", "teachers", "classes", "grades", "fees", "expenses", "revenues", "accounts", "journal",
   "reports", "users", "settings", "activity", "platform"
 ];
 
@@ -14,12 +14,12 @@ const MODULE_GROUPS = {
   purchases: ["suppliers", "purchases"],
   hr: ["employees", "departments", "attendance", "payroll", "tasks", "projects"],
   school: ["students", "teachers", "classes", "grades", "fees"],
-  accounting: ["expenses", "revenues"],
+  accounting: ["expenses", "revenues", "accounts", "journal"],
   reports: ["reports"],
   admin: ["users", "settings"]
 };
 
-const CORE = ["dashboard", "employees", "departments", "attendance", "payroll", "tasks", "expenses", "revenues", "reports", "users", "settings", "activity"];
+const CORE = ["dashboard", "employees", "departments", "attendance", "payroll", "tasks", "expenses", "revenues", "accounts", "journal", "reports", "users", "settings", "activity"];
 const INVENTORY = ["products", "categories", "warehouses", "stockMovements"];
 const SALES = ["customers", "sales"];
 const PURCHASES = ["suppliers", "purchases"];
@@ -84,7 +84,7 @@ const PERMISSIONS = {
   ),
   accountant: grant(
     grant({}, ["dashboard", "products", "categories", "warehouses", "stockMovements", "fees"], ["view"]),
-    ["customers", "sales", "suppliers", "purchases", "expenses", "revenues", "reports", "activity"],
+    ["customers", "sales", "suppliers", "purchases", "expenses", "revenues", "accounts", "journal", "reports", "activity"],
     ACTIONS
   ),
   sales: grant(
@@ -128,15 +128,17 @@ const CAPABILITIES = {
   "data.export": { module: "settings", labelAr: "تصدير نسخة احتياطية JSON", labelEn: "Export JSON backup" },
   "data.import": { module: "settings", labelAr: "استيراد نسخة احتياطية", labelEn: "Import backup" },
   "data.reset": { module: "settings", labelAr: "إعادة تعيين بيانات الشركة", labelEn: "Reset company data" },
+  "accounting.manual_journal": { module: "journal", labelAr: "إنشاء قيود يومية يدوية", labelEn: "Create manual journal entries" },
+  "accounting.manage_accounts": { module: "accounts", labelAr: "إدارة دليل الحسابات", labelEn: "Manage chart of accounts" },
   "platform.companies": { module: "platform", labelAr: "إدارة شركات المنصة (مالك المنصة فقط)", labelEn: "Manage platform companies (owner only)" }
 };
 
 const CAPABILITY_DEFAULTS = {
   superadmin: ["platform.companies"],
   admin: Object.keys(CAPABILITIES).filter((c) => c !== "platform.companies"),
-  manager: ["reports.export", "reports.print", "sales.discount", "sales.delete_invoice", "sales.view_cost", "purchases.approve", "inventory.adjust_stock", "payroll.view_salaries", "employees.view_salary", "attendance.approve", "fees.discount", "users.manage", "users.reset_password", "data.export"],
+  manager: ["accounting.manual_journal", "accounting.manage_accounts", "reports.export", "reports.print", "sales.discount", "sales.delete_invoice", "sales.view_cost", "purchases.approve", "inventory.adjust_stock", "payroll.view_salaries", "employees.view_salary", "attendance.approve", "fees.discount", "users.manage", "users.reset_password", "data.export"],
   hr: ["reports.export", "reports.print", "payroll.view_salaries", "employees.view_salary", "attendance.approve"],
-  accountant: ["reports.export", "reports.print", "sales.discount", "sales.view_cost", "purchases.approve", "payroll.view_salaries", "employees.view_salary", "fees.discount", "data.export"],
+  accountant: ["accounting.manual_journal", "accounting.manage_accounts", "reports.export", "reports.print", "sales.discount", "sales.view_cost", "purchases.approve", "payroll.view_salaries", "employees.view_salary", "fees.discount", "data.export"],
   sales: ["reports.print", "sales.discount"],
   warehouse: ["reports.print", "inventory.adjust_stock", "sales.view_cost"],
   teacher: ["reports.print"],
@@ -171,7 +173,13 @@ const REPORT_TYPES = {
   tasks: { category: "hr", labelAr: "تقرير المهام", labelEn: "Tasks Report", icon: "✅", primaryModule: "tasks", requires: { modules: { tasks: "view" } } },
   grades: { category: "school", labelAr: "درجات الطلاب ومتوسط المواد", labelEn: "Grades & Subject Averages", icon: "📊", primaryModule: "grades", requires: { modules: { grades: "view" } } },
   fees: { category: "school", labelAr: "رسوم الطلاب والتحصيل", labelEn: "Student Fees & Collection", icon: "💳", primaryModule: "fees", requires: { modules: { fees: "view" } } },
-  students: { category: "school", labelAr: "الطلاب حسب الفصل", labelEn: "Students by Class", icon: "🎓", primaryModule: "students", requires: { modules: { students: "view" } } }
+  students: { category: "school", labelAr: "الطلاب حسب الفصل", labelEn: "Students by Class", icon: "🎓", primaryModule: "students", requires: { modules: { students: "view" } } },
+  journal: { category: "accounting", labelAr: "دفتر اليومية", labelEn: "Journal", icon: "📒", primaryModule: "journal", requires: { modules: { journal: "view" } } },
+  ledger: { category: "accounting", labelAr: "دفتر الأستاذ", labelEn: "General Ledger", icon: "📚", primaryModule: "journal", requires: { modules: { journal: "view", accounts: "view" } } },
+  trial_balance: { category: "accounting", labelAr: "ميزان المراجعة", labelEn: "Trial Balance", icon: "⚖️", primaryModule: "accounts", requires: { modules: { accounts: "view", journal: "view" } } },
+  income_statement: { category: "accounting", labelAr: "قائمة الدخل", labelEn: "Income Statement", icon: "🧮", primaryModule: "journal", requires: { modules: { journal: "view", accounts: "view" } } },
+  balance_sheet: { category: "accounting", labelAr: "الميزانية العمومية", labelEn: "Balance Sheet", icon: "🏦", primaryModule: "accounts", requires: { modules: { accounts: "view", journal: "view" } } },
+  account_statement: { category: "accounting", labelAr: "كشف حساب", labelEn: "Account Statement", icon: "🧾", primaryModule: "accounts", requires: { modules: { accounts: "view", journal: "view" } } }
 };
 
 const COMPANY_ROLES = ["admin", "manager", "hr", "accountant", "sales", "warehouse", "teacher", "employee"];

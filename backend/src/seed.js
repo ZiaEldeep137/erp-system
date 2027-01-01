@@ -2,6 +2,7 @@ const bcrypt = require("bcryptjs");
 const { models, COLLECTIONS } = require("./models");
 const buildSeed = require("./seedData");
 const { ACTIVITY_MODULES } = require("./permissions");
+const { ensureChart, migrateAccounting } = require("./accounting");
 
 async function hashUser(row, companyId) {
   const doc = { ...row, _id: row.id, companyId: companyId !== undefined ? companyId : (row.companyId || "") };
@@ -89,6 +90,11 @@ async function migrateExisting() {
   const userCount = await models.users.countDocuments();
   if (companyCount === 0 && userCount === 0) {
     await insertMultiSeed();
+    const seededCompanies = await models.companies.find({}).lean();
+    for (const c of seededCompanies) {
+      await ensureChart(c._id);
+      await migrateAccounting(c._id);
+    }
     return { seeded: true, migrated: false };
   }
   let company = await models.companies.findOne({}).sort({ createdAt: 1 });
@@ -137,12 +143,13 @@ async function migrateExisting() {
         primaryColor: c.primaryColor || "#14b8a6"
       });
     }
-    if (!c.enabledModules || !c.enabledModules.length) {
-      await models.companies.updateOne(
-        { _id: c._id },
-        { $set: { enabledModules: ACTIVITY_MODULES[c.activity] || ACTIVITY_MODULES.all } }
-      );
-    }
+    const enabled = (!c.enabledModules || !c.enabledModules.length)
+      ? (ACTIVITY_MODULES[c.activity] || ACTIVITY_MODULES.all).slice()
+      : c.enabledModules.slice();
+    for (const m of ["accounts", "journal"]) if (!enabled.includes(m)) enabled.push(m);
+    await models.companies.updateOne({ _id: c._id }, { $set: { enabledModules: enabled } });
+    await ensureChart(c._id);
+    await migrateAccounting(c._id);
   }
   await ensureSuperadmin();
   if (migrated) await ensureDemoCompanyUsers(company._id);
@@ -161,6 +168,7 @@ async function resetCompanyData(companyId) {
     if (collection === "users") continue;
     await models[collection].deleteMany({ companyId });
   }
+  await models.journalEntries.deleteMany({ companyId });
   await models.settings.deleteMany({ companyId });
   const seed = buildSeed.buildMultiSeed();
   let data = seed.datasets[companyId];
@@ -188,11 +196,14 @@ async function resetCompanyData(companyId) {
   }
   const withoutUsers = { ...data, users: [] };
   await insertDataset(withoutUsers, companyId);
+  await ensureChart(companyId);
+  await migrateAccounting(companyId);
   return true;
 }
 
 async function resetDatabase() {
   for (const collection of COLLECTIONS) await models[collection].deleteMany({});
+  await models.journalEntries.deleteMany({});
   await models.settings.deleteMany({});
   await models.companies.deleteMany({});
   await insertMultiSeed();
@@ -206,6 +217,7 @@ async function importCompanyData(companyId, data) {
   for (const collection of COLLECTIONS) {
     await models[collection].deleteMany({ companyId });
   }
+  await models.journalEntries.deleteMany({ companyId });
   await models.settings.deleteMany({ companyId });
   for (const collection of COLLECTIONS) {
     const rows = data[collection] || [];
@@ -240,6 +252,8 @@ async function importCompanyData(companyId, data) {
       { upsert: true }
     );
   }
+  await ensureChart(companyId);
+  await migrateAccounting(companyId);
   return true;
 }
 

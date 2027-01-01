@@ -73,10 +73,16 @@ One document per company, `_id` equal to the `companyId`: `companyId`, `companyN
 `studentId` -> students, `amount`, `date`, `method` (`نقدي` | `تحويل بنكي` | `بطاقة`).
 
 ### expenses (Expense)
-`title`, `category`, `amount`, `date`.
+`title`, `category` (required — decides the expense account), `amount`, `date`, `paymentMethod`, `accountCode` (optional explicit direction).
 
 ### revenues (Revenue)
-`title`, `source`, `amount`, `date`.
+`title`, `source` (required — where the revenue came from; decides the revenue account), `amount`, `date`, `paymentMethod`, `accountCode` (optional explicit direction).
+
+### accounts (Account)
+Per-company chart of accounts: `code` (unique per company), `nameAr`, `nameEn`, `name`, `type` (`asset` | `liability` | `equity` | `revenue` | `expense`), `normalBalance` (`debit` | `credit`), `isSystem`. Default chart (1010 cash, 1020 bank, 1030 receivables, 1040 inventory, 1050 VAT receivable, 2010 payables, 2020 VAT payable, 2030 salaries payable, 2040 loans, 3010 capital, 3020 retained earnings, 4010 sales revenue, 4020 service revenue, 4030 fees revenue, 4040 other revenue, 4050 discounts allowed, 4060 discounts received, 5010 COGS, 5020 salaries, 5030 rent, 5040 utilities, 5050 marketing, 5060 inventory adjustment, 5090 other expenses) is seeded per company and editable by accountant/admin/manager.
+
+### journalEntries (JournalEntry)
+Double-entry journal: `number` (JE-#####), `date`, `description`, `direction` (Arabic من ح/ ... إلى ح/ ...), `sourceType`, `sourceId`, `sourceRef`, `manual`, `lines[{accountCode, accountNameAr, accountNameEn, debit, credit, memo}]`, `totalDebit`, `totalCredit` (always equal), `createdBy`. Automatic entries are regenerated when their source document changes and removed when it is deleted.
 
 ### activity (ActivityLog)
 `text`, `date`, `user`. Written by the frontend after important actions; also the audit trail future AI features can read.
@@ -98,4 +104,5 @@ On the first database connection:
 
 - **Empty database:** seeds three demo companies from `backend/src/seedData.js` — شركة النور التجارية (trade), شركة الأفق للخدمات البرمجية (services), مدرسة النور الدولية (school) — each with its own admin/HR/accountant (+ sales/warehouse for trade, teacher for school), sample data, branding, and modules, plus the platform superadmin.
 - **Existing single-company database (migration):** if `companies` is empty but data exists, boot creates a default company (name from old settings, activity `all`, enterprise plan, 100 seats, active), backfills `companyId` on every document and user, converts settings to per-company, creates the superadmin and the `hr@erp.local` / `accountant@erp.local` demo users if missing. Idempotent and no data loss; safe to run on the live Atlas database (a backup before deploying is still recommended).
+- **Accounting migration:** on boot every company gets the default chart of accounts, `accounts`/`journal` modules are added to its enabled modules, and journal entries are generated from existing sales/purchases/expenses/revenues/payroll/students/fees/manual stock adjustments that do not have entries yet (idempotent by `sourceType` + `sourceId`, no data loss).
 - `POST /api/admin/reset` (company admin) reseeds only that company's demo data. `node backend/seed.js --reset` wipes everything and reseeds the three demo companies from the command line.
