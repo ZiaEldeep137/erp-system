@@ -1384,11 +1384,6 @@
       html += '<div class="kpis">' + kpiCard("🎓", money(totalFees), "إجمالي الرسوم") +
         kpiCard("💳", money(paidFees), "المحصّل") + kpiCard("⏳", money(totalFees - paidFees), "المتبقي") + "</div>";
     }
-    if (key === "users") {
-      html += '<div class="card perm-banner"><h3>🔐 المستخدمون والصلاحيات</h3>' +
-        '<p><b>من هنا المدير يدي صلاحيات لكل موظف</b></p>' +
-        '<p class="muted">اضغط زر الصلاحيات جنب أي موظف عشان تظبط صلاحياته</p></div>';
-    }
     html += '<div class="card"><div class="toolbar">' +
       '<div class="grow"><input id="mod-search" placeholder="🔍 ابحث في ' + cfg.title + '..." value="' + esc(state.search) + '"></div>';
     if (cfg.filter) {
