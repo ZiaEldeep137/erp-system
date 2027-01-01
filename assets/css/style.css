@@ -291,3 +291,16 @@ input[type=color]{height:44px;padding:4px}
 @media(max-width:480px){
 .chart-label{flex-basis:110px}
 }
+.nav-sub{display:flex;flex-direction:column;gap:2px;margin:2px 0 8px;padding-inline-start:18px}
+.nav-sub a{font-size:12.5px;padding:7px 10px}
+.report-menu-group{margin-top:18px}
+.report-menu-group h4{font-size:14px;margin-bottom:10px;color:var(--muted)}
+.report-menu{display:flex;flex-wrap:wrap;gap:12px}
+.report-item{flex:1 1 240px;min-width:0;max-width:100%;background:var(--card2);border:1px solid var(--border);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:12px}
+.report-item.active{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.report-item-title{display:flex;align-items:center;gap:9px;font-size:14.5px;min-width:0;flex-wrap:wrap}
+.report-item .actions{display:flex;gap:8px;flex-wrap:wrap}
+.report-item .actions .btn{flex:1;min-height:44px}
+.perm-banner{margin-bottom:16px;border-color:var(--accent2)}
+.perm-btn{min-height:44px;font-size:14px;padding:10px 16px;white-space:nowrap}
+@media (max-width:480px){.report-item{flex-basis:100%}.perm-btn{width:100%}}

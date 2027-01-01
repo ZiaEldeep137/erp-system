@@ -114,3 +114,8 @@
 - فيه زرار **💾 حفظ / تصدير CSV** وزرار **🖨️ طباعة / PDF** بيطبع التقرير المختار بس باسم وشعار الشركة وتاريخ التقرير.
 - كل موظف يشوف التقارير اللي تخصه بس: المحاسب تقارير المبيعات والمشتريات والأرباح والمصروفات والإيرادات وأرصدة العملاء والموردين، والاتش ار الحضور والرواتب والموظفين والمهام، وأمين المخزن المخزون والمنخفض والحركات وقيمة المخازن، والمبيعات تقارير البيع وأفضل المنتجات والعملاء، والمعلم الدرجات والرسوم والطلاب، والموظف مهامه وحضوره هو بس. المدير ومدير الشركة كل تقارير شركتهم. والصلاحيات المخصصة لكل حساب بتغير التقارير الظاهرة له كمان.
 - **فصل كامل بين الشركات في الواجهة:** القائمة الجانبية ولوحة التحكم والبحث والتقارير والإعدادات بيظهروا بس الموديولات المفعلة لنشاط شركتك وصلاحيات حسابك. شركة التجارة مفيهاش أي حاجة تعليم أو مدرسة، والمدرسة مفيهاش مخزون ولا موردين ولا مخازن إلا لو مالك المنصة فعّلها صراحة، وشركة الخدمات مفيهاش مدرسة. تغيير نشاط الشركة من عند مالك المنصة بيطلب تأكيد وبيعاد تعيين موديولاتها حسب النشاط الجديد فوراً.
+
+## Reports Menu & Who Grants Permissions
+
+- The **Reports** page shows a **menu** of every report your account may see, grouped by category. Each report has a **👁️ View** button (displays it with a print button) and a **💾 Save** button (downloads CSV immediately, no need to display first). The from/to date filter applies to both. Allowed reports also appear as a sidebar submenu under Reports.
+- **Who grants permissions?** The manager. Open **🔐 Users & Permissions** in the sidebar and click the prominent **🔐 Permissions** button next to any employee. Creating a new account opens the permissions editor automatically after saving. The platform owner can do the same for any company from the Companies page.

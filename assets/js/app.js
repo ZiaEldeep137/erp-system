@@ -216,6 +216,12 @@
     "كل حساب يشوف التقارير اللي تخصه بس حسب صلاحياته": "Each account sees only its own reports, based on its permissions",
     "💾 حفظ / تصدير CSV": "💾 Save / Export CSV", "🖨️ طباعة / PDF": "🖨️ Print / PDF",
     "جاري تحميل التقرير...": "Loading report...", "لا توجد تقارير متاحة لحسابك": "No reports available for your account",
+    "منيو التقارير": "Reports Menu", "👁️ عرض": "👁️ View", "💾 حفظ": "💾 Save",
+    "اختر تقريراً من المنيو واضغط عرض لعرضه أو حفظ لتنزيله CSV": "Pick a report from the menu, View to display it or Save to download CSV",
+    "من هنا المدير يدي صلاحيات لكل موظف": "Here the manager grants permissions to each employee",
+    "اضغط زر الصلاحيات جنب أي موظف عشان تظبط صلاحياته": "Click the Permissions button next to any employee to set their permissions",
+    "بعد الحفظ هيتفتح محرر الصلاحيات على طول عشان تظبط صلاحيات الحساب الجديد": "After saving, the permissions editor opens right away for the new account",
+    "تم حفظ التقرير بنجاح ✅": "Report saved successfully ✅",
     "تاريخ التقرير": "Report date", "رسوم محصلة": "Collected Fees", "مهام مفتوحة": "Open Tasks",
     "تغيير النشاط هيعيد تعيين الموديولات حسب النشاط الجديد. متأكد؟": "Changing the activity will reset modules to the new activity preset. Are you sure?",
     "الموديول": "Module", "غير مفعلة": "not enabled",
@@ -401,7 +407,7 @@
       ["expenses", "📉", "المصروفات"], ["revenues", "📈", "الإيرادات"], ["reports", "📑", "التقارير"]
     ]],
     ["المنصة", [["platform", "🏢", "الشركات"]]],
-    ["النظام", [["users", "🔐", "المستخدمون"], ["settings", "⚙️", "الإعدادات"]]]
+    ["النظام", [["users", "🔐", "المستخدمون والصلاحيات"], ["settings", "⚙️", "الإعدادات"]]]
   ];
   function pageTitle(page) {
     for (var i = 0; i < NAV.length; i++) {
@@ -731,7 +737,7 @@
       ]
     },
     users: {
-      title: "المستخدمون", singular: "مستخدم",
+      title: "المستخدمون والصلاحيات", singular: "مستخدم",
       fields: [
         { k: "name", label: "الاسم", required: true },
         { k: "email", label: "البريد الإلكتروني", type: "email", required: true },
@@ -962,8 +968,16 @@
       var links = group[1].filter(function (item) { return canAccess(item[0]); });
       if (!links.length) return "";
       return '<div class="nav-group">' + group[0] + "</div>" + links.map(function (item) {
-        return '<a href="#" data-page="' + item[0] + '" class="' + (state.page === item[0] ? "active" : "") + '">' +
+        var link = '<a href="#" data-page="' + item[0] + '" class="' + (state.page === item[0] ? "active" : "") + '">' +
           '<span class="ico">' + item[1] + "</span>" + item[2] + "</a>";
+        if (item[0] === "reports" && allowedReports.length) {
+          link += '<div class="nav-sub">' + allowedReports.map(function (report) {
+            return '<a href="#" data-report-link="' + report.type + '" class="' +
+              (state.page === "reports" && state.reportType === report.type && state.reportShown ? "active" : "") + '">' +
+              '<span class="ico">' + report.icon + "</span>" + esc(lang === "en" ? report.labelEn : report.labelAr) + "</a>";
+          }).join("") + "</div>";
+        }
+        return link;
       }).join("");
     }).join("");
     var brandName = company ? company.name : db.settings.companyName;
@@ -1113,6 +1127,14 @@
       a.addEventListener("click", function (e) {
         e.preventDefault();
         state.page = a.dataset.page; state.search = ""; state.filter = ""; state.sidebarOpen = false; state.profileOpen = false;
+        render();
+      });
+    });
+    document.querySelectorAll("[data-report-link]").forEach(function (a) {
+      a.addEventListener("click", function (e) {
+        e.preventDefault();
+        state.page = "reports"; state.reportType = a.dataset.reportLink; state.reportShown = true;
+        reportData = null; state.sidebarOpen = false; state.profileOpen = false;
         render();
       });
     });
@@ -1362,6 +1384,11 @@
       html += '<div class="kpis">' + kpiCard("🎓", money(totalFees), "إجمالي الرسوم") +
         kpiCard("💳", money(paidFees), "المحصّل") + kpiCard("⏳", money(totalFees - paidFees), "المتبقي") + "</div>";
     }
+    if (key === "users") {
+      html += '<div class="card perm-banner"><h3>🔐 المستخدمون والصلاحيات</h3>' +
+        '<p><b>من هنا المدير يدي صلاحيات لكل موظف</b></p>' +
+        '<p class="muted">اضغط زر الصلاحيات جنب أي موظف عشان تظبط صلاحياته</p></div>';
+    }
     html += '<div class="card"><div class="toolbar">' +
       '<div class="grow"><input id="mod-search" placeholder="🔍 ابحث في ' + cfg.title + '..." value="' + esc(state.search) + '"></div>';
     if (cfg.filter) {
@@ -1382,7 +1409,7 @@
           return "<tr>" + cfg.columns.map(function (c) { return "<td>" + c[1](r) + "</td>"; }).join("") +
             '<td><div class="actions">' + (["customers", "suppliers", "employees", "students", "teachers"].indexOf(key) >= 0 ? waBtnHtml(r.phone, r.name) : "") +
             (key === "users" && canCap("users.manage") && !(currentUser().role === "manager" && (r.role === "admin" || r.role === "superadmin")) && r.id !== currentUser().id
-              ? '<button class="btn btn-sm btn-accent" data-permissions="' + r.id + '">🔐 الصلاحيات</button>' : "") +
+              ? '<button class="btn btn-accent perm-btn" data-permissions="' + r.id + '">🔐 الصلاحيات</button>' : "") +
             (canAction(key, "edit") && !(key === "users" && currentUser().role === "manager" && (r.role === "admin" || r.role === "superadmin"))
               ? '<button class="btn btn-sm" data-edit="' + r.id + '">✏️ تعديل</button>' : "") +
             (canDelete(key) && !(key === "users" && currentUser().role === "manager" && (r.role === "admin" || r.role === "superadmin"))
@@ -1470,6 +1497,7 @@
     openModal(modalHead((isNew ? "إضافة " : "تعديل ") + cfg.singular) +
       '<div class="err" id="form-err"></div><form id="entity-form"><div class="form-flex">' +
       cfg.fields.map(function (f) { return fieldHtml(f, row); }).join("") +
+      (key === "users" && isNew ? '<div class="field full"><p class="muted">🔐 بعد الحفظ هيتفتح محرر الصلاحيات على طول عشان تظبط صلاحيات الحساب الجديد</p></div>' : "") +
       '</div><div class="modal-foot"><button type="submit" class="btn btn-primary">💾 حفظ</button>' +
       '<button type="button" class="btn" data-close>إلغاء</button></div></form>');
     document.querySelectorAll("[data-close]").forEach(function (b) { b.addEventListener("click", closeModal); });
@@ -1511,7 +1539,9 @@
       if (key === "users" && !data.password) delete data.password;
       if (key === "stockMovements" && !data.ref) data.ref = "ADJ";
       var savePromise = isNew ? Store.insert(key, data) : Store.update(key, row.id, data);
-      savePromise.then(function () {
+      var createdRow = null;
+      savePromise.then(function (saved) {
+        createdRow = saved;
         return logActivity((isNew ? "تمت إضافة " : "تم تعديل ") + cfg.singular + ": " + (data.name || data.title || data.number || ""));
       }).then(function () {
         return reloadDb();
@@ -1519,6 +1549,11 @@
         closeModal();
         refreshContent();
         toast("تم حفظ " + cfg.singular + " بنجاح ✅");
+        if (key === "users" && isNew && canCap("users.manage")) {
+          var fresh = Store.byId("users", (createdRow && createdRow.id) || data.id) ||
+            db.users.find(function (u) { return u.email && data.email && u.email.toLowerCase() === data.email.toLowerCase(); });
+          if (fresh) openPermissionsEditor(fresh, company);
+        }
       }).catch(function (e) {
         var box2 = document.getElementById("form-err");
         if (box2) { box2.textContent = e.message; box2.classList.add("show"); }
@@ -1813,8 +1848,9 @@
     if (!allowedReports.length) {
       return '<div class="card">' + emptyHtml("لا توجد تقارير متاحة لحسابك") + "</div>";
     }
-    if (!state.reportType || !allowedReports.some(function (x) { return x.type === state.reportType; })) {
-      state.reportType = allowedReports[0].type;
+    if (state.reportType && !allowedReports.some(function (x) { return x.type === state.reportType; })) {
+      state.reportType = null;
+      state.reportShown = false;
     }
     var categories = (catalog.reportCategories || {});
     var grouped = {};
@@ -1822,22 +1858,30 @@
       if (!grouped[report.category]) grouped[report.category] = [];
       grouped[report.category].push(report);
     });
-    var options = Object.keys(grouped).map(function (category) {
-      var label = categories[category] ? (lang === "en" ? categories[category].labelEn : categories[category].labelAr) : category;
-      return '<optgroup label="' + esc(label) + '">' + grouped[category].map(function (report) {
-        return '<option value="' + report.type + '"' + (state.reportType === report.type ? " selected" : "") + ">" +
-          report.icon + " " + esc(lang === "en" ? report.labelEn : report.labelAr) + "</option>";
-      }).join("") + "</optgroup>";
-    }).join("");
-    var html = '<div class="card no-print"><h3>📑 مركز التقارير</h3>' +
+    var html = '<div class="card no-print"><h3>📑 منيو التقارير</h3>' +
+      '<p class="muted">اختر تقريراً من المنيو واضغط عرض لعرضه أو حفظ لتنزيله CSV</p>' +
       '<p class="muted">كل حساب يشوف التقارير اللي تخصه بس حسب صلاحياته</p>' +
       '<div class="toolbar" style="margin-bottom:0">' +
-      '<div class="field grow" style="margin-bottom:0"><label>اختر التقرير</label>' +
-      '<select id="report-type">' + options + "</select></div>" +
       '<div class="field" style="margin-bottom:0"><label>من تاريخ</label><input type="date" id="rep-from" value="' + esc(r.from) + '"></div>' +
       '<div class="field" style="margin-bottom:0"><label>إلى تاريخ</label><input type="date" id="rep-to" value="' + esc(r.to) + '"></div>' +
-      '<button class="btn btn-primary btn-auto" id="rep-apply">تطبيق الفلتر</button>' +
-      '<button class="btn btn-auto" id="rep-clear">عرض الكل</button></div></div>';
+      '<button class="btn btn-auto" id="rep-clear">عرض الكل</button></div>';
+    Object.keys(grouped).forEach(function (category) {
+      var label = categories[category] ? (lang === "en" ? categories[category].labelEn : categories[category].labelAr) : category;
+      html += '<div class="report-menu-group"><h4>' + esc(label) + '</h4><div class="report-menu">' +
+        grouped[category].map(function (report) {
+          var active = state.reportShown && state.reportType === report.type;
+          return '<div class="report-item' + (active ? " active" : "") + '">' +
+            '<div class="report-item-title"><span class="ico">' + report.icon + "</span><b>" +
+            esc(lang === "en" ? report.labelEn : report.labelAr) + "</b></div>" +
+            '<div class="actions">' +
+            '<button class="btn btn-sm btn-primary" data-report-view="' + report.type + '">👁️ عرض</button>' +
+            (canCap("reports.export")
+              ? '<button class="btn btn-sm btn-accent" data-report-save="' + report.type + '">💾 حفظ</button>' : "") +
+            "</div></div>";
+        }).join("") + "</div></div>";
+    });
+    html += "</div>";
+    if (!state.reportShown || !state.reportType) return html;
     html += '<div class="card print-area" id="report-result">';
     if (reportLoading || !reportData || reportData.type !== state.reportType) {
       html += '<p class="muted">جاري تحميل التقرير...</p>';
@@ -1900,25 +1944,50 @@
       if (state.page === "reports") refreshContent();
     });
   }
+  function saveReportCsv(type) {
+    var fromEl = document.getElementById("rep-from");
+    var toEl = document.getElementById("rep-to");
+    var from = fromEl ? fromEl.value : (state.reportFrom || "");
+    var to = toEl ? toEl.value : (state.reportTo || "");
+    if (from && to && from > to) {
+      toast("تاريخ البداية يجب أن يكون قبل تاريخ النهاية", true);
+      return;
+    }
+    window.ERP_API.report(type, from, to).then(function (data) {
+      var rows = [data.columns.map(function (c) { return lang === "en" ? c.labelEn : c.labelAr; })]
+        .concat((data.rows || []).map(function (row) {
+          return data.columns.map(function (c) { return row[c.key] === null || row[c.key] === undefined ? "" : row[c.key]; });
+        }));
+      exportCsv(data.type + "-report", rows);
+      toast("تم حفظ التقرير بنجاح ✅");
+    }).catch(function (err) { toast(err.message, true); });
+  }
   function bindReports() {
-    if (!reportData || reportData.type !== state.reportType) loadReport();
-    var select = document.getElementById("report-type");
-    if (select) select.addEventListener("change", function () {
-      state.reportType = select.value;
-      reportData = null;
-      refreshContent();
-    });
-    var apply = document.getElementById("rep-apply");
-    if (apply) apply.addEventListener("click", function () {
-      state.reportFrom = document.getElementById("rep-from").value;
-      state.reportTo = document.getElementById("rep-to").value;
+    if (state.reportShown && state.reportType && (!reportData || reportData.type !== state.reportType)) loadReport();
+    function readRange() {
+      var fromEl = document.getElementById("rep-from");
+      var toEl = document.getElementById("rep-to");
+      state.reportFrom = fromEl ? fromEl.value : "";
+      state.reportTo = toEl ? toEl.value : "";
       if (state.reportFrom && state.reportTo && state.reportFrom > state.reportTo) {
         toast("تاريخ البداية يجب أن يكون قبل تاريخ النهاية", true);
-        return;
+        return false;
       }
-      reportData = null;
-      refreshContent();
-      toast("تم تطبيق فلتر الفترة");
+      return true;
+    }
+    document.querySelectorAll("[data-report-view]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        if (!readRange()) return;
+        state.reportType = b.dataset.reportView;
+        state.reportShown = true;
+        reportData = null;
+        refreshContent();
+        var result = document.getElementById("report-result");
+        if (result && result.scrollIntoView) result.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+    document.querySelectorAll("[data-report-save]").forEach(function (b) {
+      b.addEventListener("click", function () { saveReportCsv(b.dataset.reportSave); });
     });
     var clear = document.getElementById("rep-clear");
     if (clear) clear.addEventListener("click", function () {
@@ -1926,15 +1995,15 @@
       reportData = null;
       refreshContent();
     });
-    var exportBtn = document.getElementById("rep-export");
-    if (exportBtn) exportBtn.addEventListener("click", function () {
-      if (!reportData) return;
-      var rows = [reportData.columns.map(function (c) { return lang === "en" ? c.labelEn : c.labelAr; })]
-        .concat(reportData.rows.map(function (row) {
-          return reportData.columns.map(function (c) { return row[c.key] === null || row[c.key] === undefined ? "" : row[c.key]; });
-        }));
-      exportCsv(reportData.type + "-report", rows);
+    ["rep-from", "rep-to"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.addEventListener("change", function () {
+        if (!readRange()) return;
+        if (state.reportShown) { reportData = null; refreshContent(); }
+      });
     });
+    var exportBtn = document.getElementById("rep-export");
+    if (exportBtn) exportBtn.addEventListener("click", function () { saveReportCsv(state.reportType); });
     var repPrint = document.getElementById("rep-print");
     if (repPrint) repPrint.addEventListener("click", function () {
       document.body.classList.add("print-report");
