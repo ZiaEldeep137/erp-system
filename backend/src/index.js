@@ -3,6 +3,8 @@ const cors = require("cors");
 const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
+const crypto = require("crypto");
+const nodemailer = require("nodemailer");
 const { models, COLLECTIONS } = require("./models");
 const { seedIfEmpty, resetDatabase, importDatabase } = require("./seed");
 
@@ -43,7 +45,38 @@ async function requireDb(req, res, next) {
 }
 
 function publicUser(user) {
-  return { id: user._id, name: user.name, email: user.email, role: user.role };
+  return {
+    id: user._id, name: user.name, email: user.email, role: user.role,
+    phone: user.phone || "", avatar: user.avatar || "",
+    title: user.title || "", department: user.department || ""
+  };
+}
+
+function callMeBotAlert(text) {
+  const phone = process.env.CALLMEBOT_PHONE;
+  const apikey = process.env.CALLMEBOT_APIKEY;
+  if (!phone || !apikey || typeof fetch !== "function") return;
+  const url = "https://api.callmebot.com/whatsapp.php?phone=" + encodeURIComponent(phone) +
+    "&text=" + encodeURIComponent(text) + "&apikey=" + encodeURIComponent(apikey);
+  fetch(url).catch(() => null);
+}
+
+async function sendResetEmail(email, link) {
+  if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) return false;
+  const transporter = nodemailer.createTransport({
+    host: process.env.SMTP_HOST,
+    port: Number(process.env.SMTP_PORT) || 587,
+    secure: Number(process.env.SMTP_PORT) === 465,
+    auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
+  });
+  await transporter.sendMail({
+    from: process.env.MAIL_FROM || process.env.SMTP_USER,
+    to: email,
+    subject: "ERP password reset",
+    text: "Reset your ERP password using this link (valid for 1 hour): " + link,
+    html: "<p>Reset your ERP password using this link (valid for 1 hour):</p><p><a href=\"" + link + "\">" + link + "</a></p>"
+  });
+  return true;
 }
 
 function auth(req, res, next) {
@@ -74,6 +107,8 @@ function cleanBody(collection, body) {
   delete doc._id;
   delete doc.createdAt;
   delete doc.updatedAt;
+  delete doc.resetTokenHash;
+  delete doc.resetTokenExpires;
   if (collection !== "users") {
     delete doc.password;
     delete doc.passwordHash;
@@ -83,7 +118,7 @@ function cleanBody(collection, body) {
 
 async function getSettings() {
   const doc = await models.settings.findById("settings").lean();
-  if (!doc) return { companyName: "شركة الأفق لإدارة الأعمال", currency: "EGP", taxRate: 14, theme: "dark" };
+  if (!doc) return { companyName: "شركة الأفق لإدارة الأعمال", currency: "EGP", taxRate: 14, theme: "dark", whatsapp: "" };
   const { _id, createdAt, updatedAt, ...settings } = doc;
   return settings;
 }
@@ -120,6 +155,89 @@ app.get("/api/auth/me", requireDb, auth, async (req, res) => {
   const user = await models.users.findById(req.user.id).lean();
   if (!user) return res.status(401).json({ error: "User no longer exists" });
   res.json({ user: publicUser(user) });
+});
+
+app.put("/api/auth/profile", requireDb, auth, async (req, res) => {
+  const user = await models.users.findById(req.user.id);
+  if (!user) return res.status(401).json({ error: "User no longer exists" });
+  const body = req.body || {};
+  if (body.name !== undefined) {
+    if (!String(body.name).trim()) return res.status(400).json({ error: "Name is required" });
+    user.name = String(body.name).trim();
+  }
+  if (body.email !== undefined) {
+    const email = String(body.email).trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: "Invalid email" });
+    const dup = await models.users.findOne({ email, _id: { $ne: user._id } });
+    if (dup) return res.status(409).json({ error: "Email already registered" });
+    user.email = email;
+  }
+  if (body.phone !== undefined) user.phone = String(body.phone || "").trim();
+  if (body.title !== undefined) user.title = String(body.title || "").trim();
+  if (body.department !== undefined) user.department = String(body.department || "").trim();
+  if (body.avatar !== undefined) {
+    const avatar = String(body.avatar || "");
+    if (avatar && !avatar.startsWith("data:image/")) return res.status(400).json({ error: "Avatar must be an image" });
+    if (avatar.length > 280000) return res.status(400).json({ error: "Avatar image is too large" });
+    user.avatar = avatar;
+  }
+  await user.save();
+  res.json({ user: publicUser(user.toObject()) });
+});
+
+app.post("/api/auth/change-password", requireDb, auth, async (req, res) => {
+  const currentPassword = String(req.body.currentPassword || "");
+  const newPassword = String(req.body.newPassword || "");
+  if (newPassword.length < 6) return res.status(400).json({ error: "New password must be at least 6 characters" });
+  const user = await models.users.findById(req.user.id);
+  if (!user) return res.status(401).json({ error: "User no longer exists" });
+  if (!(await bcrypt.compare(currentPassword, user.passwordHash || ""))) {
+    return res.status(401).json({ error: "Current password is incorrect" });
+  }
+  user.passwordHash = await bcrypt.hash(newPassword, 10);
+  user.resetTokenHash = "";
+  user.resetTokenExpires = 0;
+  await user.save();
+  res.json({ ok: true, message: "Password changed" });
+});
+
+const forgotCooldown = new Map();
+app.post("/api/auth/forgot-password", requireDb, async (req, res) => {
+  const email = String(req.body.email || "").trim().toLowerCase();
+  const key = email + "|" + (req.ip || "");
+  const now = Date.now();
+  const generic = { ok: true, message: "If this email is registered, a password reset link has been sent." };
+  if (forgotCooldown.get(key) && now - forgotCooldown.get(key) < 60000) return res.json(generic);
+  forgotCooldown.set(key, now);
+  const user = email ? await models.users.findOne({ email }) : null;
+  if (user) {
+    const token = crypto.randomBytes(32).toString("hex");
+    user.resetTokenHash = crypto.createHash("sha256").update(token).digest("hex");
+    user.resetTokenExpires = now + 3600000;
+    await user.save();
+    const base = (process.env.FRONTEND_URL || "https://ziaeldeep137.github.io/erp-system/").replace(/\/?$/, "/");
+    const link = base + "?reset=" + token;
+    try { await sendResetEmail(user.email, link); } catch (err) { console.error("Reset email failed:", err.message); }
+    callMeBotAlert("ERP: password reset requested for " + user.email);
+  }
+  res.json(generic);
+});
+
+app.post("/api/auth/reset-password", requireDb, async (req, res) => {
+  const token = String(req.body.token || "");
+  const newPassword = String(req.body.newPassword || "");
+  if (!token) return res.status(400).json({ error: "Reset token is required" });
+  if (newPassword.length < 6) return res.status(400).json({ error: "New password must be at least 6 characters" });
+  const hash = crypto.createHash("sha256").update(token).digest("hex");
+  const user = await models.users.findOne({ resetTokenHash: hash });
+  if (!user || !user.resetTokenExpires || user.resetTokenExpires < Date.now()) {
+    return res.status(400).json({ error: "Reset link is invalid or expired" });
+  }
+  user.passwordHash = await bcrypt.hash(newPassword, 10);
+  user.resetTokenHash = "";
+  user.resetTokenExpires = 0;
+  await user.save();
+  res.json({ ok: true, message: "Password reset successfully" });
 });
 
 app.get("/api/bootstrap", requireDb, auth, async (req, res) => {
@@ -350,8 +468,20 @@ app.post("/api/:collection", requireDb, auth, collectionGuard, async (req, res) 
     doc.passwordHash = await bcrypt.hash(doc.password, 10);
     delete doc.password;
   }
+  if (collection === "users" && doc.avatar && String(doc.avatar).length > 280000) {
+    return res.status(400).json({ error: "Avatar image is too large" });
+  }
   const created = await models[collection].create(doc);
   if (collection === "sales" || collection === "purchases") await applyInvoice(collection, created.toObject(), 1);
+  if (collection === "sales") {
+    callMeBotAlert("ERP: new sales invoice " + created.number + " total " + created.total);
+    for (const item of created.items || []) {
+      const product = await models.products.findById(item.productId).lean();
+      if (product && (product.stock || 0) <= 5) {
+        callMeBotAlert("ERP: low stock " + product.name + " remaining " + product.stock);
+      }
+    }
+  }
   if (collection === "fees") await adjustStudentFees(created.studentId, created.amount || 0);
   if (collection === "stockMovements") await adjustProductStock(created.productId, created.qty || 0);
   res.status(201).json(created.toJSON());

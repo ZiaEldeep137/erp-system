@@ -229,12 +229,12 @@ module.exports = function buildSeed() {
     { id: id("act"), text: "تم إكمال مشروع هوية بصرية لبوتيك مريم", date: dAgo(12), user: "ريم الشريف" }
   ];
   return {
-    settings: { companyName: "شركة الأفق لإدارة الأعمال", currency: "EGP", taxRate: 14, theme: "dark" },
+    settings: { companyName: "شركة الأفق لإدارة الأعمال", currency: "EGP", taxRate: 14, theme: "dark", whatsapp: "" },
     users: [
-      { id: "u-admin", name: "أحمد الشاذلي", email: "admin@erp.local", password: "admin123", role: "admin" },
-      { id: "u-manager", name: "منى عبد العزيز", email: "manager@erp.local", password: "manager123", role: "manager" },
-      { id: "u-employee", name: "كريم وليد", email: "employee@erp.local", password: "employee123", role: "employee" },
-      { id: "u-teacher", name: "أستاذ سامي عبد النور", email: "teacher@erp.local", password: "teacher123", role: "teacher" }
+      { id: "u-admin", name: "أحمد الشاذلي", email: "admin@erp.local", password: "admin123", role: "admin", phone: "", avatar: "", title: "مدير النظام", department: "الإدارة" },
+      { id: "u-manager", name: "منى عبد العزيز", email: "manager@erp.local", password: "manager123", role: "manager", phone: "", avatar: "", title: "مدير العمليات", department: "الإدارة" },
+      { id: "u-employee", name: "كريم وليد", email: "employee@erp.local", password: "employee123", role: "employee", phone: "", avatar: "", title: "موظف مبيعات", department: "المبيعات" },
+      { id: "u-teacher", name: "أستاذ سامي عبد النور", email: "teacher@erp.local", password: "teacher123", role: "teacher", phone: "", avatar: "", title: "معلم رياضيات", department: "التعليم" }
     ],
     categories: categories, warehouses: warehouses, products: products, stockMovements: stockMovements,
     customers: customers, sales: sales, suppliers: suppliers, purchases: purchases,

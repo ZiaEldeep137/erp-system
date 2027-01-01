@@ -7,10 +7,10 @@ Every document uses a string `_id` that the API exposes as `id` (for example `pr
 ## Collections and fields
 
 ### users (User)
-`name`, `email` (unique by application rule), `passwordHash` (bcrypt, never returned), `role` (`admin` | `manager` | `employee` | `teacher`).
+`name`, `email` (unique by application rule), `passwordHash` (bcrypt, never returned), `role` (`admin` | `manager` | `employee` | `teacher`), `phone` (WhatsApp number), `avatar` (resized image data URL, about 200 KB max), `title` (job title), `department`, `resetTokenHash` (SHA-256 hash of the password reset token, never returned), `resetTokenExpires` (epoch milliseconds, never returned).
 
 ### settings (Setting)
-Singleton document `_id: "settings"`: `companyName`, `currency`, `taxRate`, `theme` (`dark` | `light`).
+Singleton document `_id: "settings"`: `companyName`, `currency`, `taxRate`, `theme` (`dark` | `light`), `whatsapp` (company WhatsApp number used by the profile menu contact button).
 
 ### categories (Category)
 `name`.

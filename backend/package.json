@@ -1,11 +1,20 @@
 {
   "name": "erp-system-backend",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "ERP system REST API built with Node.js, Express, Mongoose and MongoDB Atlas, deployed on Vercel",
   "main": "src/index.js",
   "license": "MIT",
-  "engines": { "node": ">=18" },
-  "keywords": ["erp", "express", "mongoose", "mongodb", "rest-api", "vercel"],
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "erp",
+    "express",
+    "mongoose",
+    "mongodb",
+    "rest-api",
+    "vercel"
+  ],
   "scripts": {
     "start": "node src/index.js",
     "dev": "nodemon src/index.js",
@@ -16,7 +25,8 @@
     "cors": "^2.8.5",
     "express": "^4.21.2",
     "jsonwebtoken": "^9.0.2",
-    "mongoose": "^8.9.5"
+    "mongoose": "^8.9.5",
+    "nodemailer": "^6.9.16"
   },
   "devDependencies": {
     "nodemon": "^3.1.7"

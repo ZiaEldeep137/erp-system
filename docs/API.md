@@ -1,6 +1,6 @@
 # API Documentation
 
-Base URL: `https://erp-system-backend.vercel.app`
+Base URL: `https://erp-system-backend-bay.vercel.app`
 
 All responses are JSON. Errors return `{ "error": "message" }` with a matching HTTP status.
 
@@ -23,7 +23,7 @@ Response `200`:
 ```json
 {
   "token": "eyJhbGciOi...",
-  "user": { "id": "u-admin", "name": "أحمد الشاذلي", "email": "admin@erp.local", "role": "admin" }
+  "user": { "id": "u-admin", "name": "أحمد الشاذلي", "email": "admin@erp.local", "role": "admin", "phone": "", "avatar": "", "title": "مدير النظام", "department": "الإدارة" }
 }
 ```
 
@@ -31,7 +31,31 @@ Wrong credentials return `401`.
 
 ### GET /api/auth/me
 
-Returns `{ "user": { ... } }` for the token owner.
+Returns `{ "user": { ... } }` for the token owner, including profile fields `phone`, `avatar`, `title`, `department`. Password hashes and reset-token fields are never returned.
+
+### PUT /api/auth/profile
+
+Auth required. Updates the caller's own account only. Accepted fields: `name`, `email` (uniqueness checked, `409` on duplicate), `phone` (WhatsApp number), `title`, `department`, `avatar` (image data URL, max about 200 KB; empty string removes the photo). Role cannot be changed through this endpoint. Returns `{ "user": { ... } }`.
+
+```bash
+curl -X PUT https://erp-system-backend-bay.vercel.app/api/auth/profile \
+  -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
+  -d '{"name":"Ziad","phone":"+201234567890","title":"Owner"}'
+```
+
+### POST /api/auth/change-password
+
+Auth required. Body `{ "currentPassword": "...", "newPassword": "..." }` (new password at least 6 characters). Wrong current password returns `401`. Clears any pending reset token.
+
+### POST /api/auth/forgot-password
+
+No auth. Body `{ "email": "..." }`. Always returns the same generic success message (no user enumeration) and is rate-limited per email/IP. If the email is registered, a reset token is generated, stored only as a SHA-256 hash with a 1-hour expiry, and emailed as a `?reset=<token>` frontend link when SMTP env vars are configured.
+
+### POST /api/auth/reset-password
+
+No auth. Body `{ "token": "...", "newPassword": "..." }`. Validates the token hash and expiry, sets the new password, and clears the token (single-use). Invalid, expired, or reused tokens return `400`.
+
+Admins can also reset any user's password by editing the user (`PUT /api/users/:id` with a `password` field) from the Users page.
 
 ## Public
 
@@ -41,7 +65,7 @@ Returns `{ "ok": true, "database": "connected", "name": "erp-system" }`, or `503
 
 ### GET /api/public/settings
 
-Returns company settings (name, currency, tax rate, theme) for the login screen. No auth required.
+Returns company settings (name, currency, tax rate, theme, WhatsApp number) for the login screen. No auth required.
 
 ## Bootstrap
 
@@ -87,7 +111,7 @@ Rules enforced server-side:
 Example — create a product:
 
 ```bash
-curl -X POST https://erp-system-backend.vercel.app/api/products \
+curl -X POST https://erp-system-backend-bay.vercel.app/api/products \
   -H "Authorization: Bearer <token>" \
   -H "Content-Type: application/json" \
   -d '{"name":"لابتوب HP","sku":"LAP-100","categoryId":"cat-1001","price":28500,"cost":24000,"stock":10,"warehouseId":"wh-1007"}'
@@ -96,7 +120,7 @@ curl -X POST https://erp-system-backend.vercel.app/api/products \
 Example — create a sales invoice (stock and balance update automatically):
 
 ```bash
-curl -X POST https://erp-system-backend.vercel.app/api/sales \
+curl -X POST https://erp-system-backend-bay.vercel.app/api/sales \
   -H "Authorization: Bearer <token>" \
   -H "Content-Type: application/json" \
   -d '{"number":"INV-2001","customerId":"cus-1023","date":"2027-01-01","discount":0,"taxRate":14,"status":"pending","items":[{"productId":"prd-1009","name":"لابتوب HP","qty":1,"price":28500}]}'

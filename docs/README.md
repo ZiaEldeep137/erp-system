@@ -5,8 +5,8 @@
 ## Live links
 
 - Frontend: https://ziaeldeep137.github.io/erp-system/
-- Backend API: https://erp-system-backend.vercel.app
-- Health check: https://erp-system-backend.vercel.app/api/health
+- Backend API: https://erp-system-backend-bay.vercel.app
+- Health check: https://erp-system-backend-bay.vercel.app/api/health
 
 ## Architecture
 
@@ -26,7 +26,7 @@ Vercel (backend/ Express serverless)
 MongoDB Atlas (database: erp-system)
 ```
 
-The frontend stores no business data locally. The only browser storage is the JWT auth token. On login the frontend calls `GET /api/bootstrap` and keeps an in-memory cache for fast rendering; every create/update/delete goes to the API and the cache is reloaded from the server, so stock, balances and fees always reflect server-side rules.
+The frontend stores no business data locally. Browser storage holds only the JWT auth token, the chosen UI language (Arabic/English), and the theme preference. On login the frontend calls `GET /api/bootstrap` and keeps an in-memory cache for fast rendering; every create/update/delete goes to the API and the cache is reloaded from the server, so stock, balances and fees always reflect server-side rules.
 
 ## Documents
 
@@ -43,6 +43,10 @@ The frontend stores no business data locally. The only browser storage is the JW
 | Manager | manager@erp.local | manager123 |
 | Employee | employee@erp.local | employee123 |
 | Teacher | teacher@erp.local | teacher123 |
+
+## Accounts, language and WhatsApp
+
+The UI is bilingual (Arabic RTL / English LTR) with a toggle in the top bar and on the login screen. The avatar menu offers profile editing (name, email, WhatsApp phone, job title, department, photo), change password, WhatsApp contact, and logout. Forgot/reset password works by emailed link when SMTP env vars are set; optional CallMeBot env vars enable free WhatsApp admin alerts to the admin's own number. See [DEPLOYMENT.md](DEPLOYMENT.md) sections 5 and 6.
 
 ## Future AI
 

@@ -43,6 +43,14 @@ window.ERP_API = (function () {
       });
     },
     me: function () { return request("GET", "/api/auth/me"); },
+    updateProfile: function (profile) { return request("PUT", "/api/auth/profile", profile); },
+    changePassword: function (currentPassword, newPassword) {
+      return request("POST", "/api/auth/change-password", { currentPassword: currentPassword, newPassword: newPassword });
+    },
+    forgotPassword: function (email) { return request("POST", "/api/auth/forgot-password", { email: email }); },
+    resetPassword: function (token, newPassword) {
+      return request("POST", "/api/auth/reset-password", { token: token, newPassword: newPassword });
+    },
     bootstrap: function () { return request("GET", "/api/bootstrap"); },
     create: function (collection, row) { return request("POST", "/api/" + collection, row); },
     update: function (collection, id, row) { return request("PUT", "/api/" + collection + "/" + encodeURIComponent(id), row); },

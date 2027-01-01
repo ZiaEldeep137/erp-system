@@ -3,9 +3,212 @@
   var db = emptyDb();
   var session = null;
   var booting = true;
-  var state = { page: "dashboard", search: "", filter: "", sidebarOpen: false };
+  var state = { page: "dashboard", search: "", filter: "", sidebarOpen: false, profileOpen: false, authView: "login", resetToken: "" };
+  var LANG_KEY = "erp_lang_v1";
+  var lang = localStorage.getItem(LANG_KEY) === "en" ? "en" : "ar";
+  var I18N = {
+    "نظام إدارة الأعمال ERP": "Business Management ERP", "نظام إدارة الأعمال": "Business Management System",
+    "جاري الاتصال بالسيرفر وتحميل البيانات...": "Connecting to the server and loading data...",
+    "نظام متكامل لإدارة المبيعات والمخزون والموظفين والمدرسة والمحاسبة": "An integrated system for sales, inventory, employees, school and accounting",
+    "البريد الإلكتروني": "Email", "كلمة المرور": "Password", "تسجيل الدخول": "Sign in",
+    "حسابات تجريبية — اضغط للدخول مباشرة": "Demo accounts — click to sign in directly", "دخول": "Enter",
+    "نسيت كلمة المرور؟": "Forgot password?", "استعادة كلمة المرور": "Reset password",
+    "أدخل بريدك الإلكتروني وسنرسل لك رابط إعادة تعيين كلمة المرور إذا كان مسجلاً.": "Enter your email and we will send a password reset link if it is registered.",
+    "إرسال رابط الاستعادة": "Send reset link", "العودة لتسجيل الدخول": "Back to sign in",
+    "كلمة المرور الجديدة": "New password", "تأكيد كلمة المرور الجديدة": "Confirm new password",
+    "تعيين كلمة المرور": "Set password", "تم تغيير كلمة المرور بنجاح، سجل الدخول الآن": "Password changed successfully, sign in now",
+    "كلمتا المرور غير متطابقتين": "Passwords do not match", "كلمة المرور يجب أن تكون 6 أحرف على الأقل": "Password must be at least 6 characters",
+    "إذا كان هذا البريد مسجلاً، تم إرسال رابط إعادة التعيين إليه.": "If this email is registered, a password reset link has been sent.",
+    "رابط إعادة التعيين غير صالح أو منتهي": "Reset link is invalid or expired",
+    "جاري تسجيل الدخول...": "Signing in...", "بيانات الدخول غير صحيحة، جرّب أحد الحسابات التجريبية بالأسفل": "Invalid credentials, try one of the demo accounts below",
+    "أهلاً بك يا ": "Welcome, ", "تم تسجيل الخروج": "Signed out", "تسجيل الخروج": "Logout",
+    "الرئيسية": "Home", "لوحة التحكم": "Dashboard", "المخزون والمبيعات": "Inventory & Sales",
+    "المنتجات": "Products", "التصنيفات": "Categories", "المخازن": "Warehouses", "حركات المخزون": "Stock Movements",
+    "العملاء": "Customers", "فواتير البيع": "Sales Invoices", "الموردون": "Suppliers", "فواتير الشراء": "Purchase Invoices",
+    "الموارد البشرية": "Human Resources", "الموظفون": "Employees", "الأقسام": "Departments", "الحضور": "Attendance",
+    "الحضور والانصراف": "Attendance", "الرواتب": "Payroll", "المهام": "Tasks", "المشاريع": "Projects",
+    "التعليم": "Education", "الطلاب": "Students", "المعلمون": "Teachers", "الفصول": "Classes", "الدرجات": "Grades",
+    "مدفوعات الرسوم": "Fee Payments", "المحاسبة": "Accounting", "المصروفات": "Expenses", "الإيرادات": "Revenues",
+    "التقارير": "Reports", "النظام": "System", "المستخدمون": "Users", "الإعدادات": "Settings",
+    "🔍 بحث سريع...": "🔍 Quick search...", "تبديل المظهر": "Toggle theme", "بحث سريع": "Quick search",
+    "مدير النظام": "System Admin", "مدير": "Manager", "موظف": "Employee", "معلم": "Teacher",
+    "ملفي الشخصي": "My Profile", "تعديل الحساب": "Edit Account", "تغيير كلمة المرور": "Change Password",
+    "تواصل واتساب": "WhatsApp Contact", "واتساب": "WhatsApp",
+    "إجمالي المبيعات": "Total Sales", "إجمالي المشتريات": "Total Purchases", "عدد المنتجات": "Products",
+    "منتجات منخفضة المخزون": "Low Stock Products", "صافي الربح": "Net Profit",
+    "📈 مبيعات آخر 7 أيام": "📈 Sales — Last 7 Days", "📊 المبيعات والمشتريات شهرياً": "📊 Monthly Sales & Purchases",
+    "🧾 أحدث فواتير البيع": "🧾 Recent Sales Invoices", "الرقم": "Number", "العميل": "Customer", "التاريخ": "Date",
+    "الإجمالي": "Total", "الحالة": "Status", "لا توجد فواتير بعد": "No invoices yet",
+    "⚠️ تنبيهات انخفاض المخزون": "⚠️ Low Stock Alerts", "المتبقي ": "Remaining ", "المخزون بحالة جيدة": "Stock levels are healthy",
+    "🕘 آخر الأنشطة": "🕘 Recent Activity", "مبيعات": "Sales", "مشتريات": "Purchases",
+    "مدفوعة": "Paid", "معلقة": "Pending", "مدفوعة جزئياً": "Partially Paid", "غير مدفوعة": "Unpaid",
+    "نشط": "Active", "في إجازة": "On Leave", "غير نشط": "Inactive", "حاضر": "Present", "غائب": "Absent",
+    "متأخر": "Late", "قيد الانتظار": "To Do", "قيد التنفيذ": "In Progress", "مكتملة": "Done",
+    "منتج": "Product", "تصنيف": "Category", "مخزن": "Warehouse", "حركة مخزون": "Stock Movement",
+    "عميل": "Customer", "مورد": "Supplier", "قسم": "Department", "سجل حضور": "Attendance Record",
+    "راتب": "Payroll Record", "مشروع": "Project", "مهمة": "Task", "طالب": "Student", "فصل": "Class",
+    "درجة": "Grade", "دفعة رسوم": "Fee Payment", "مصروف": "Expense", "إيراد": "Revenue", "مستخدم": "User",
+    "اسم المنتج": "Product Name", "كود SKU": "SKU Code", "التصنيف": "Category", "سعر البيع": "Selling Price",
+    "سعر التكلفة": "Cost Price", "المخزون": "Stock", "المخزن": "Warehouse", "المنتج": "Product",
+    "التكلفة": "Cost", "منخفض": "Low", "اسم التصنيف": "Category Name", "عدد المنتجات": "Product Count",
+    "اسم المخزن": "Warehouse Name", "الموقع": "Location", "المسؤول": "Manager", "إجمالي القطع": "Total Units",
+    "تسوية مخزون يدوية": "Manual Stock Adjustment", "كل الأنواع": "All Types", "بيع": "Sale", "شراء": "Purchase",
+    "تسوية": "Adjustment", "النوع": "Type", "الكمية (+ إضافة / - خصم)": "Quantity (+ add / - deduct)",
+    "ملاحظة": "Note", "الكمية": "Quantity", "المرجع": "Reference",
+    "الاسم": "Name", "الشركة / الجهة": "Company / Organization", "الهاتف": "Phone", "المدينة": "City",
+    "الشركة": "Company", "البريد": "Email", "الفواتير": "Invoices", "إجمالي المشتريات": "Total Purchases",
+    "اسم المورد": "Supplier Name", "مسؤول التواصل": "Contact Person", "المورد": "Supplier",
+    "كل الأقسام": "All Departments", "القسم": "Department", "المسمى الوظيفي": "Job Title",
+    "الراتب الشهري": "Monthly Salary", "تاريخ التعيين": "Hire Date", "الموظف": "Employee", "المسمى": "Title",
+    "الراتب": "Salary", "اسم القسم": "Department Name", "عدد الموظفين": "Employees", "إجمالي الرواتب": "Total Salaries",
+    "كل الحالات": "All Statuses", "وقت الحضور": "Check In", "وقت الانصراف": "Check Out", "الانصراف": "Check Out",
+    "الشهر": "Month", "الراتب الأساسي": "Base Salary", "المكافآت": "Bonuses", "الخصومات": "Deductions",
+    "الأساسي": "Base", "الصافي": "Net", "اسم المشروع": "Project Name", "تاريخ البدء": "Start Date",
+    "تاريخ الانتهاء": "End Date", "المشروع": "Project", "البدء": "Start", "الانتهاء": "End",
+    "عنوان المهمة": "Task Title", "تاريخ الاستحقاق": "Due Date", "المهمة": "Task", "الاستحقاق": "Due Date",
+    "كل الفصول": "All Classes", "اسم الطالب": "Student Name", "الفصل": "Class", "ولي الأمر": "Guardian",
+    "هاتف ولي الأمر": "Guardian Phone", "إجمالي الرسوم": "Total Fees", "المدفوع": "Paid", "الطالب": "Student",
+    "الرسوم": "Fees", "المتبقي": "Remaining", "حالة السداد": "Payment Status", "المادة": "Subject", "المعلم": "Teacher",
+    "اسم الفصل": "Class Name", "الصف الدراسي": "Grade Level", "السعة": "Capacity", "الصف": "Grade Level",
+    "الطلاب المسجلون": "Enrolled Students", "كل الفصول الدراسية": "All Terms", "الفصل الأول": "First Term",
+    "الفصل الثاني": "Second Term", "الدرجة القصوى": "Max Score", "الفصل الدراسي": "Term", "النسبة": "Percentage",
+    "الدرجة لا يمكن أن تتجاوز الدرجة القصوى": "Score cannot exceed the maximum score",
+    "المبلغ": "Amount", "طريقة الدفع": "Payment Method", "نقدي": "Cash", "تحويل بنكي": "Bank Transfer", "بطاقة": "Card",
+    "البيان": "Description", "المصدر": "Source", "كلمة المرور (اتركها فارغة عند التعديل للإبقاء عليها)": "Password (leave blank when editing to keep it)",
+    "الدور": "Role", "المستخدم": "User", "هذا البريد مسجل بالفعل": "This email is already registered",
+    "كلمة المرور مطلوبة للمستخدم الجديد": "Password is required for a new user",
+    "إجمالي الدخل (مبيعات + إيرادات + رسوم)": "Total Income (Sales + Revenues + Fees)",
+    "إجمالي المصروفات (مشتريات + مصروفات)": "Total Outgo (Purchases + Expenses)",
+    "إجمالي صافي الرواتب المعروضة": "Total Net Payroll Shown", "المحصّل": "Collected",
+    "🔍 ابحث في ": "🔍 Search in ", "إضافة ": "Add ", "تعديل ": "Edit ",
+    "لا توجد بيانات مطابقة — أضف أول ": "No matching data — add the first ",
+    "إجراءات": "Actions", "✏️ تعديل": "✏️ Edit", "🗑️ حذف": "🗑️ Delete", "عدد السجلات: ": "Records: ",
+    "— بدون —": "— None —", "اختر...": "Choose...", "💾 حفظ": "💾 Save", "إلغاء": "Cancel",
+    "الحقل «": "Field “", "» مطلوب": "” is required", "» يجب أن يكون رقماً": "” must be a number",
+    "» لا يمكن أن يكون أقل من ": "” cannot be less than ", "البريد الإلكتروني غير صحيح": "Invalid email address",
+    "تم حفظ ": "Saved ", " بنجاح ✅": " successfully ✅", "تأكيد الحذف": "Confirm Delete",
+    "هل أنت متأكد من حذف هذا الـ": "Are you sure you want to delete this ",
+    "؟ لا يمكن التراجع عن هذا الإجراء.": "? This action cannot be undone.",
+    "🗑️ نعم، احذف": "🗑️ Yes, delete", "لا يمكنك حذف حسابك الحالي": "You cannot delete your current account",
+    "تم الحذف بنجاح": "Deleted successfully",
+    "إجمالي الفواتير المعروضة": "Total Invoices Shown", "المعلق": "Pending",
+    "🔍 ابحث برقم الفاتورة أو ": "🔍 Search by invoice number or ", "فاتورة بيع جديدة": "New Sales Invoice",
+    "فاتورة شراء جديدة": "New Purchase Invoice", "لا توجد فواتير مطابقة": "No matching invoices",
+    "الأصناف": "Items", "👁️ عرض": "👁️ View", "اختر منتجاً...": "Choose a product...",
+    " (مخزون: ": " (stock: ", "سعر الشراء": "Purchase Price", "إنشاء ": "Create ",
+    "فاتورة بيع": "Sales Invoice", "فاتورة شراء": "Purchase Invoice", "الأصناف": "Items",
+    "➕ إضافة صنف": "➕ Add Item", "الخصم": "Discount", "الضريبة %": "Tax %",
+    "💾 حفظ الفاتورة": "💾 Save Invoice", "المجموع الفرعي": "Subtotal", "الضريبة (": "Tax (",
+    "اختر العميل": "Choose the customer", "اختر المورد": "Choose the supplier", "اختر التاريخ": "Choose the date",
+    "كل صنف يحتاج منتجاً وكمية أكبر من صفر": "Every item needs a product and a quantity above zero",
+    "أضف صنفاً واحداً على الأقل": "Add at least one item", "يجب وجود صنف واحد على الأقل": "At least one item is required",
+    "تم حفظ الفاتورة ": "Saved invoice ", " وتحديث المخزون ✅": " and updated stock ✅",
+    " رقم ": " No. ", "التاريخ: ": "Date: ", "الحالة: ": "Status: ", "السعر": "Price",
+    "🖨️ طباعة الفاتورة": "🖨️ Print Invoice", "إغلاق": "Close",
+    "تم تصدير ": "Exported ", "⬇️ تصدير CSV": "⬇️ Export CSV", "لا توجد بيانات في الفترة المحددة": "No data in the selected period",
+    "📑 فلترة التقارير بالفترة": "📑 Filter Reports by Period", "من تاريخ": "From", "إلى تاريخ": "To",
+    "تطبيق الفلتر": "Apply Filter", "عرض الكل": "Show All", "🖨️ طباعة التقرير": "🖨️ Print Report",
+    "الفترة: ": "Period: ", "البداية": "the beginning", "اليوم": "today",
+    "يتم عرض كل البيانات بدون فلترة تاريخ": "Showing all data without a date filter",
+    "📑 تقرير ": "📑 Report — ", "💰 ملخص الأرباح": "💰 Profit Summary",
+    "إيرادات ورسوم مدرسية": "Revenues & School Fees", "صافي الربح (هامش ": "Net Profit (margin ",
+    "🧾 تقرير المبيعات": "🧾 Sales Report", "عدد الفواتير: ": "Invoices: ",
+    " • المدفوع: ": " • Paid: ", " • المعلق: ": " • Pending: ",
+    "🏆 أفضل المنتجات مبيعاً": "🏆 Top Selling Products", "الكمية المباعة": "Quantity Sold", "الإيراد": "Revenue",
+    "🛒 تقرير المشتريات": "🛒 Purchases Report", "📦 تقرير المخزون والمنخفض": "📦 Inventory & Low Stock Report",
+    "قيمة المخزون بسعر التكلفة: ": "Inventory value at cost: ", "منتجات منخفضة (5 أو أقل): ": "Low products (5 or less): ",
+    "قيمة المخزون": "Inventory Value", "منخفض — يحتاج طلب": "Low — reorder", "متوفر": "In Stock",
+    "🕐 ملخص الحضور والرواتب": "🕐 Attendance & Payroll Summary", "حضور": "Present", "تأخير": "Late", "غياب": "Absent",
+    "إجمالي صافي الرواتب": "Total Net Payroll", "إجمالي صافي الرواتب": "Total Net Payroll",
+    "🎓 ملخص رسوم ودرجات المدرسة": "🎓 School Fees & Grades Summary", "نسبة التحصيل": "Collection Rate",
+    "متوسط الدرجات حسب المادة": "Average Grades by Subject", "المتوسط": "Average", "أوائل الطلاب": "Top Students",
+    "📉 المصروفات حسب التصنيف": "📉 Expenses by Category", "📈 الإيرادات حسب المصدر": "📈 Revenues by Source",
+    "🗂️ إجماليات الوحدات وتصدير البيانات": "🗂️ Module Totals & Data Export",
+    "⬇️ منتجات CSV": "⬇️ Products CSV", "⬇️ عملاء CSV": "⬇️ Customers CSV", "⬇️ فواتير بيع CSV": "⬇️ Sales Invoices CSV",
+    "⬇️ موظفون CSV": "⬇️ Employees CSV", "⬇️ طلاب CSV": "⬇️ Students CSV",
+    "تاريخ البداية يجب أن يكون قبل تاريخ النهاية": "Start date must be before end date",
+    "تم تطبيق فلتر الفترة": "Period filter applied",
+    "البند": "Item", "القيمة": "Value", "إيرادات": "Revenues", "رسوم مدرسية محصلة": "Collected School Fees",
+    "الوحدة": "Module", "العدد": "Count", "النوع": "Type", "الاسم/الشهر": "Name/Month", "الحالة/الصافي": "Status/Net",
+    "⚙️ إعدادات الشركة": "⚙️ Company Settings", "اسم الشركة": "Company Name", "العملة": "Currency",
+    "نسبة الضريبة الافتراضية %": "Default Tax Rate %", "المظهر": "Theme", "داكن 🌙": "Dark 🌙", "فاتح ☀️": "Light ☀️",
+    "💾 حفظ الإعدادات": "💾 Save Settings", "🗄️ البيانات والنسخ الاحتياطي": "🗄️ Data & Backup",
+    "تصدير نسخة احتياطية JSON": "Export JSON Backup", "كل بيانات النظام في ملف واحد": "All system data in one file",
+    "⬇️ تصدير": "⬇️ Export", "استيراد نسخة احتياطية": "Import Backup",
+    "استبدال البيانات الحالية بملف JSON": "Replace current data with a JSON file", "⬆️ استيراد": "⬆️ Import",
+    "إعادة تعيين البيانات التجريبية": "Reset Demo Data", "حذف كل التعديلات والعودة للبيانات الافتراضية": "Delete all changes and restore default data",
+    "🔄 إعادة تعيين": "🔄 Reset", "تم حفظ الإعدادات ✅": "Settings saved ✅",
+    "تم تصدير النسخة الاحتياطية": "Backup exported", "ملف غير صالح — تأكد أنه نسخة احتياطية من النظام": "Invalid file — make sure it is a system backup",
+    "تم استيراد البيانات بنجاح ✅": "Data imported successfully ✅", "إعادة تعيين البيانات": "Reset Data",
+    "سيتم حذف كل البيانات الحالية والعودة للبيانات التجريبية الافتراضية. هل أنت متأكد؟": "All current data will be deleted and demo data restored. Are you sure?",
+    "🔄 نعم، إعادة تعيين": "🔄 Yes, reset", "تمت إعادة تعيين البيانات التجريبية": "Demo data has been reset",
+    "رقم واتساب الشركة": "Company WhatsApp Number", "رقم الهاتف (واتساب)": "Phone (WhatsApp)",
+    "المسمى الوظيفي": "Job Title", "القسم": "Department", "الصورة الشخصية": "Profile Photo",
+    "اختيار صورة": "Choose Photo", "إزالة الصورة": "Remove Photo", "حفظ الحساب": "Save Account",
+    "تم حفظ الحساب بنجاح ✅": "Account saved successfully ✅",
+    "كلمة المرور الحالية": "Current Password", "تأكيد كلمة المرور": "Confirm Password",
+    "تم تغيير كلمة المرور بنجاح ✅": "Password changed successfully ✅",
+    "كلمة المرور الحالية غير صحيحة": "Current password is incorrect",
+    "الصورة كبيرة جداً، اختر صورة أصغر": "Image is too large, choose a smaller image",
+    "مرحباً": "Hello", "أريد الاستفسار عن": "I would like to ask about",
+    "النظام": "System", "تسجيل دخول: ": "Login: ", "المبيعات": "Sales", "المشتريات": "Purchases", "الدرجة": "Score", "كل التصنيفات": "All Categories", "كل ": "All ", "تمت إضافة ": "Added ", "تم تعديل ": "Edited ",
+    "تم حذف ": "Deleted ", "تم إنشاء ": "Created ", " بقيمة ": " worth "
+  };
+  var I18N_KEYS = Object.keys(I18N).sort(function (a, b) { return b.length - a.length; });
+  function t(text) {
+    var out = String(text === undefined || text === null ? "" : text);
+    if (lang !== "en") return out;
+    I18N_KEYS.forEach(function (key) { out = out.split(key).join(I18N[key]); });
+    return out;
+  }
+  var escStore = [];
+  function trHtml(html) {
+    var out = t(html);
+    escStore.forEach(function (value, i) {
+      out = out.split("\uE000" + i + "\uE001").join(value);
+    });
+    escStore = [];
+    return out;
+  }
+  function applyLang() {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === "en" ? "ltr" : "rtl";
+    document.title = t("نظام إدارة الأعمال ERP");
+  }
+  function setLang(next) {
+    lang = next === "en" ? "en" : "ar";
+    localStorage.setItem(LANG_KEY, lang);
+    applyLang();
+    render();
+  }
+  function langBtnHtml() {
+    return '<button class="btn btn-sm lang-btn" data-lang-btn type="button" title="Language / اللغة">🌐 ' +
+      (lang === "en" ? "العربية" : "English") + "</button>";
+  }
+  function bindLangButtons(root) {
+    (root || document).querySelectorAll("[data-lang-btn]").forEach(function (b) {
+      b.addEventListener("click", function () { setLang(lang === "en" ? "ar" : "en"); });
+    });
+  }
+  function locale() { return lang === "en" ? "en-US" : "ar-EG"; }
+  function avatarHtml(u, cls) {
+    if (u && u.avatar) return '<div class="avatar ' + (cls || "") + '"><img src="' + u.avatar + '" alt=""></div>';
+    return '<div class="avatar ' + (cls || "") + '">' + esc(u && u.name ? u.name.charAt(0) : "?") + "</div>";
+  }
+  function waNumber(phone) { return String(phone || "").replace(/[^0-9]/g, ""); }
+  function waLink(phone, name) {
+    var msg = lang === "en"
+      ? "Hello" + (name ? " " + name : "") + ", I would like to ask about your account."
+      : "مرحباً" + (name ? " " + name : "") + "، أريد الاستفسار عن حسابكم.";
+    return "https://wa.me/" + waNumber(phone) + "?text=" + encodeURIComponent(msg);
+  }
+  function waBtnHtml(phone, name) {
+    if (!waNumber(phone)) return "";
+    return '<a class="btn btn-sm btn-wa" target="_blank" rel="noopener" href="' + waLink(phone, name) + '">💬 ' + t("واتساب") + "</a>";
+  }
+
   function emptyDb() {
-    var data = { settings: { companyName: "شركة الأفق لإدارة الأعمال", currency: "EGP", taxRate: 14, theme: "dark" } };
+    var data = { settings: { companyName: "شركة الأفق لإدارة الأعمال", currency: "EGP", taxRate: 14, theme: "dark", whatsapp: "" } };
     COLLECTIONS.forEach(function (c) { data[c] = []; });
     return data;
   }
@@ -25,14 +228,16 @@
   }
   function uid(p) { return p + "-" + Date.now().toString(36) + Math.floor(Math.random() * 99999); }
   function esc(s) {
-    return String(s === undefined || s === null ? "" : s).replace(/[&<>"']/g, function (c) {
+    var safe = String(s === undefined || s === null ? "" : s).replace(/[&<>"']/g, function (c) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
     });
+    escStore.push(safe);
+    return "\uE000" + (escStore.length - 1) + "\uE001";
   }
   function money(n) {
-    return Number(n || 0).toLocaleString("en-US", { maximumFractionDigits: 2 }) + " " + (db.settings.currency || "EGP");
+    return Number(n || 0).toLocaleString(locale(), { maximumFractionDigits: 2 }) + " " + (db.settings.currency || "EGP");
   }
-  function num(n) { return Number(n || 0).toLocaleString("en-US", { maximumFractionDigits: 2 }); }
+  function num(n) { return Number(n || 0).toLocaleString(locale(), { maximumFractionDigits: 2 }); }
   function today() { return new Date().toISOString().slice(0, 10); }
   function nameOf(coll, idVal, key) {
     var row = (db[coll] || []).find(function (r) { return r.id === idVal; });
@@ -43,7 +248,7 @@
     var root = document.getElementById("toast-root");
     var el = document.createElement("div");
     el.className = "toast" + (isError ? " error" : "");
-    el.textContent = msg;
+    el.textContent = t(msg);
     root.appendChild(el);
     setTimeout(function () { el.remove(); }, 3400);
   }
@@ -428,7 +633,9 @@
         { k: "name", label: "الاسم", required: true },
         { k: "email", label: "البريد الإلكتروني", type: "email", required: true },
         { k: "password", label: "كلمة المرور (اتركها فارغة عند التعديل للإبقاء عليها)" },
-        { k: "role", label: "الدور", type: "select", options: [["admin", "مدير النظام"], ["manager", "مدير"], ["employee", "موظف"], ["teacher", "معلم"]], required: true }
+        { k: "role", label: "الدور", type: "select", options: [["admin", "مدير النظام"], ["manager", "مدير"], ["employee", "موظف"], ["teacher", "معلم"]], required: true },
+        { k: "phone", label: "رقم الهاتف (واتساب)" }, { k: "title", label: "المسمى الوظيفي" },
+        { k: "department", label: "القسم" }
       ],
       validate: function (row, old) {
         var dup = db.users.some(function (u) { return u.email.toLowerCase() === row.email.toLowerCase() && (!old || u.id !== old.id); });
@@ -439,7 +646,8 @@
       columns: [
         ["المستخدم", function (r) { return "<b>" + esc(r.name) + "</b>"; }],
         ["البريد", function (r) { return esc(r.email); }],
-        ["الدور", function (r) { return statusBadge(r.role); }]
+        ["الدور", function (r) { return statusBadge(r.role); }],
+        ["الهاتف", function (r) { return esc(r.phone || "—"); }]
       ]
     }
   };
@@ -496,17 +704,17 @@
     var u = currentUser();
     var app = document.getElementById("app");
     if (booting) {
-      app.innerHTML = '<div class="login-wrap"><div class="login-card"><div class="login-logo">ERP</div><h1>' + esc(db.settings.companyName) + '</h1><p class="sub">جاري الاتصال بالسيرفر وتحميل البيانات...</p></div></div>';
+      app.innerHTML = trHtml('<div class="login-wrap"><div class="login-card"><div class="login-logo">ERP</div><h1>' + esc(db.settings.companyName) + '</h1><p class="sub">جاري الاتصال بالسيرفر وتحميل البيانات...</p></div></div>');
       return;
     }
-    if (!u) { app.innerHTML = loginHtml(); bindLogin(); return; }
+    if (!u) { app.innerHTML = trHtml(loginHtml()); bindLogin(); return; }
     if (!canAccess(state.page)) state.page = "dashboard";
-    app.innerHTML =
+    app.innerHTML = trHtml(
       '<div class="layout">' +
       '<div class="overlay-bg' + (state.sidebarOpen ? " show" : "") + '" id="overlay-bg"></div>' +
       sidebarHtml(u) +
       '<div class="main">' + topbarHtml(u) +
-      '<div class="content" id="content">' + pageHtml() + "</div></div></div>";
+       '<div class="content" id="content">' + pageHtml() + "</div></div></div>");
     bindShell();
     bindPage();
   }
@@ -517,8 +725,29 @@
       ["موظف", "employee@erp.local", "employee123"],
       ["معلم", "teacher@erp.local", "teacher123"]
     ];
-    return '<div class="login-wrap"><div class="login-card">' +
-      '<div class="login-logo">ERP</div><h1>' + esc(db.settings.companyName) + "</h1>" +
+    var head = '<div class="login-wrap"><div class="login-card">' +
+      '<div class="login-lang">' + langBtnHtml() + "</div>" +
+      '<div class="login-logo">ERP</div><h1>' + esc(db.settings.companyName) + "</h1>";
+    if (state.authView === "forgot") {
+      return head + '<p class="sub">استعادة كلمة المرور</p>' +
+        '<div class="err" id="login-err"></div><div class="ok-msg" id="login-ok"></div>' +
+        '<form id="forgot-form"><div class="field"><label>البريد الإلكتروني</label>' +
+        '<input type="email" id="forgot-email" required placeholder="admin@erp.local"></div>' +
+        '<p class="sub">أدخل بريدك الإلكتروني وسنرسل لك رابط إعادة تعيين كلمة المرور إذا كان مسجلاً.</p>' +
+        '<button class="btn btn-primary" type="submit">إرسال رابط الاستعادة</button></form>' +
+        '<button class="link-btn" id="back-login" type="button">العودة لتسجيل الدخول</button></div></div>';
+    }
+    if (state.authView === "reset") {
+      return head + '<p class="sub">استعادة كلمة المرور</p>' +
+        '<div class="err" id="login-err"></div><div class="ok-msg" id="login-ok"></div>' +
+        '<form id="reset-form"><div class="field"><label>كلمة المرور الجديدة</label>' +
+        '<input type="password" id="reset-password" required placeholder="••••••••"></div>' +
+        '<div class="field"><label>تأكيد كلمة المرور الجديدة</label>' +
+        '<input type="password" id="reset-password2" required placeholder="••••••••"></div>' +
+        '<button class="btn btn-primary" type="submit">تعيين كلمة المرور</button></form>' +
+        '<button class="link-btn" id="back-login" type="button">العودة لتسجيل الدخول</button></div></div>';
+    }
+    return head +
       '<p class="sub">نظام متكامل لإدارة المبيعات والمخزون والموظفين والمدرسة والمحاسبة</p>' +
       '<div class="err" id="login-err"></div>' +
       '<form id="login-form"><div class="field"><label>البريد الإلكتروني</label>' +
@@ -526,6 +755,7 @@
       '<div class="field"><label>كلمة المرور</label>' +
       '<input type="password" id="login-password" required placeholder="••••••••"></div>' +
       '<button class="btn btn-primary" type="submit">تسجيل الدخول</button></form>' +
+      '<button class="link-btn" id="forgot-link" type="button">نسيت كلمة المرور؟</button>' +
       '<div class="demo-box"><h4>حسابات تجريبية — اضغط للدخول مباشرة</h4>' +
       demos.map(function (d) {
         return '<div class="demo-row"><span><b>' + d[0] + '</b><br><code>' + d[1] + " / " + d[2] + '</code></span>' +
@@ -534,7 +764,7 @@
   }
   function doLogin(email, password) {
     var err = document.getElementById("login-err");
-    if (err) { err.textContent = "جاري تسجيل الدخول..."; err.classList.add("show"); }
+    if (err) { err.textContent = t("جاري تسجيل الدخول..."); err.classList.add("show"); }
     window.ERP_API.login(email, password).then(function (data) {
       session = { user: data.user };
       return reloadDb();
@@ -552,14 +782,51 @@
       var box = document.getElementById("login-err");
       if (box) {
         box.textContent = e.message === "Invalid email or password"
-          ? "بيانات الدخول غير صحيحة، جرّب أحد الحسابات التجريبية بالأسفل"
-          : e.message;
+          ? t("بيانات الدخول غير صحيحة، جرّب أحد الحسابات التجريبية بالأسفل")
+          : t(e.message);
         box.classList.add("show");
       }
     });
   }
   function bindLogin() {
-    document.getElementById("login-form").addEventListener("submit", function (e) {
+    bindLangButtons(document);
+    var back = document.getElementById("back-login");
+    if (back) back.addEventListener("click", function () { state.authView = "login"; render(); });
+    var forgotLink = document.getElementById("forgot-link");
+    if (forgotLink) forgotLink.addEventListener("click", function () { state.authView = "forgot"; render(); });
+    var forgotForm = document.getElementById("forgot-form");
+    if (forgotForm) forgotForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var email = document.getElementById("forgot-email").value;
+      window.ERP_API.forgotPassword(email).then(function () {
+        var ok = document.getElementById("login-ok");
+        ok.textContent = t("إذا كان هذا البريد مسجلاً، تم إرسال رابط إعادة التعيين إليه.");
+        ok.classList.add("show");
+      }).catch(function (err) {
+        var box = document.getElementById("login-err");
+        box.textContent = t(err.message); box.classList.add("show");
+      });
+    });
+    var resetForm = document.getElementById("reset-form");
+    if (resetForm) resetForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var pw = document.getElementById("reset-password").value;
+      var pw2 = document.getElementById("reset-password2").value;
+      var box = document.getElementById("login-err");
+      if (pw.length < 6) { box.textContent = t("كلمة المرور يجب أن تكون 6 أحرف على الأقل"); box.classList.add("show"); return; }
+      if (pw !== pw2) { box.textContent = t("كلمتا المرور غير متطابقتين"); box.classList.add("show"); return; }
+      window.ERP_API.resetPassword(state.resetToken, pw).then(function () {
+        state.authView = "login"; state.resetToken = "";
+        if (window.history && window.history.replaceState) window.history.replaceState({}, "", window.location.pathname);
+        render();
+        toast("تم تغيير كلمة المرور بنجاح، سجل الدخول الآن");
+      }).catch(function (err) {
+        box.textContent = err.message.indexOf("invalid or expired") >= 0 ? t("رابط إعادة التعيين غير صالح أو منتهي") : t(err.message);
+        box.classList.add("show");
+      });
+    });
+    var form = document.getElementById("login-form");
+    if (form) form.addEventListener("submit", function (e) {
       e.preventDefault();
       doLogin(document.getElementById("login-email").value, document.getElementById("login-password").value);
     });
@@ -579,32 +846,165 @@
     return '<aside class="sidebar' + (state.sidebarOpen ? " open" : "") + '">' +
       '<div class="brand"><div class="logo">ERP</div><div><h2>' + esc(db.settings.companyName) + "</h2><span>نظام إدارة الأعمال</span></div></div>" +
       '<nav class="nav">' + nav + "</nav>" +
-      '<div class="side-user"><div class="avatar">' + esc(u.name.charAt(0)) + '</div><div class="info"><b>' + esc(u.name) + "</b><span>" +
+      '<div class="side-user">' + avatarHtml(u) + '<div class="info"><b>' + esc(u.name) + "</b><span>" +
       (({ admin: "مدير النظام", manager: "مدير", employee: "موظف", teacher: "معلم" })[u.role] || u.role) + '</span></div>' +
       '<button class="icon-btn" id="logout-btn" title="تسجيل الخروج">⏻</button></div></aside>';
+  }
+  function profileMenuHtml(u) {
+    if (!state.profileOpen) return "";
+    var wa = db.settings.whatsapp ? '<a class="profile-item" target="_blank" rel="noopener" href="' + waLink(db.settings.whatsapp, "") + '">💬 تواصل واتساب</a>' : "";
+    return '<div class="profile-menu" id="profile-menu">' +
+      '<div class="profile-head">' + avatarHtml(u, "avatar-lg") + '<div><b>' + esc(u.name) + "</b><span>" + esc(u.email || "") + "</span>" +
+      (u.title ? "<span>" + esc(u.title) + "</span>" : "") + "</div></div>" +
+      '<button class="profile-item" id="menu-profile" type="button">👤 ملفي الشخصي</button>' +
+      '<button class="profile-item" id="menu-password" type="button">🔑 تغيير كلمة المرور</button>' + wa +
+      '<button class="profile-item danger" id="menu-logout" type="button">⏻ تسجيل الخروج</button></div>';
   }
   function topbarHtml(u) {
     return '<header class="topbar"><button class="hamburger" id="hamburger">☰</button>' +
       "<h1>" + pageTitle(state.page) + "</h1>" +
       '<input class="top-search" id="top-search" placeholder="🔍 بحث سريع..." value="' + esc(state.search) + '">' +
+      langBtnHtml() +
       '<button class="icon-btn" id="theme-btn" title="تبديل المظهر">' + (db.settings.theme === "light" ? "🌙" : "☀️") + "</button>" +
-      '<div class="avatar" title="' + esc(u.name) + '">' + esc(u.name.charAt(0)) + "</div></header>";
+      '<div class="profile-wrap"><button class="profile-btn" id="profile-btn" type="button" title="' + esc(u.name) + '">' +
+      avatarHtml(u) + '<span class="profile-name">' + esc(u.name) + '</span><span class="caret">▾</span></button>' +
+      profileMenuHtml(u) + "</div></header>";
+  }
+  function doLogout() {
+    session = null;
+    state.profileOpen = false;
+    window.ERP_API.setToken("");
+    db = emptyDb();
+    render();
+    toast("تم تسجيل الخروج");
+  }
+  function openProfile() {
+    var u = currentUser();
+    if (!u) return;
+    state.profileOpen = false;
+    var avatarData = u.avatar || "";
+    openModal(modalHead("ملفي الشخصي") +
+      '<div class="err" id="form-err"></div><form id="profile-form">' +
+      '<div class="profile-photo-row"><span id="profile-photo-preview">' + avatarHtml(u, "avatar-xl") + "</span>" +
+      '<div><label>الصورة الشخصية</label><label class="btn btn-sm" style="margin:0">اختيار صورة' +
+      '<input type="file" id="profile-photo" accept="image/*" hidden></label> ' +
+      '<button type="button" class="btn btn-sm btn-danger" id="profile-photo-remove">إزالة الصورة</button></div></div>' +
+      '<div class="form-flex">' +
+      '<div class="field"><label>الاسم *</label><input name="name" value="' + esc(u.name) + '" required></div>' +
+      '<div class="field"><label>البريد الإلكتروني *</label><input type="email" name="email" value="' + esc(u.email || "") + '" required></div>' +
+      '<div class="field"><label>رقم الهاتف (واتساب)</label><input name="phone" value="' + esc(u.phone || "") + '"></div>' +
+      '<div class="field"><label>المسمى الوظيفي</label><input name="title" value="' + esc(u.title || "") + '"></div>' +
+      '<div class="field"><label>القسم</label><input name="department" value="' + esc(u.department || "") + '"></div>' +
+      '<div class="field"><label>الدور</label><input value="' + esc(({ admin: "مدير النظام", manager: "مدير", employee: "موظف", teacher: "معلم" })[u.role] || u.role) + '" disabled></div>' +
+      '</div><div class="modal-foot"><button type="submit" class="btn btn-primary">💾 حفظ الحساب</button>' +
+      '<button type="button" class="btn" data-close>إلغاء</button></div></form>');
+    document.querySelectorAll("[data-close]").forEach(function (b) { b.addEventListener("click", closeModal); });
+    var photoInput = document.getElementById("profile-photo");
+    photoInput.addEventListener("change", function () {
+      var file = photoInput.files[0];
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        var img = new Image();
+        img.onload = function () {
+          var size = 256;
+          var canvas = document.createElement("canvas");
+          canvas.width = size; canvas.height = size;
+          var ctx = canvas.getContext("2d");
+          var side = Math.min(img.width, img.height);
+          ctx.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+          avatarData = canvas.toDataURL("image/jpeg", 0.82);
+          if (avatarData.length > 280000) avatarData = canvas.toDataURL("image/jpeg", 0.6);
+          document.getElementById("profile-photo-preview").innerHTML = trHtml(avatarHtml({ name: u.name, avatar: avatarData }, "avatar-xl"));
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+    document.getElementById("profile-photo-remove").addEventListener("click", function () {
+      avatarData = "";
+      document.getElementById("profile-photo-preview").innerHTML = trHtml(avatarHtml({ name: u.name, avatar: "" }, "avatar-xl"));
+    });
+    document.getElementById("profile-form").addEventListener("submit", function (e) {
+      e.preventDefault();
+      var form = e.target;
+      var payload = {
+        name: form.name.value.trim(), email: form.email.value.trim(),
+        phone: form.phone.value.trim(), title: form.title.value.trim(),
+        department: form.department.value.trim(), avatar: avatarData
+      };
+      window.ERP_API.updateProfile(payload).then(function (data) {
+        session.user = data.user;
+        return reloadDb();
+      }).then(function () {
+        closeModal();
+        render();
+        toast("تم حفظ الحساب بنجاح ✅");
+      }).catch(function (err) {
+        var box = document.getElementById("form-err");
+        if (box) { box.textContent = t(err.message); box.classList.add("show"); }
+        toast(err.message, true);
+      });
+    });
+  }
+  function openChangePassword() {
+    state.profileOpen = false;
+    openModal(modalHead("تغيير كلمة المرور") +
+      '<div class="err" id="form-err"></div><form id="password-form"><div class="form-flex">' +
+      '<div class="field full"><label>كلمة المرور الحالية *</label><input type="password" name="currentPassword" required></div>' +
+      '<div class="field full"><label>كلمة المرور الجديدة *</label><input type="password" name="newPassword" required></div>' +
+      '<div class="field full"><label>تأكيد كلمة المرور *</label><input type="password" name="confirmPassword" required></div>' +
+      '</div><div class="modal-foot"><button type="submit" class="btn btn-primary">💾 حفظ</button>' +
+      '<button type="button" class="btn" data-close>إلغاء</button></div></form>');
+    document.querySelectorAll("[data-close]").forEach(function (b) { b.addEventListener("click", closeModal); });
+    document.getElementById("password-form").addEventListener("submit", function (e) {
+      e.preventDefault();
+      var form = e.target;
+      var box = document.getElementById("form-err");
+      if (form.newPassword.value.length < 6) { box.textContent = t("كلمة المرور يجب أن تكون 6 أحرف على الأقل"); box.classList.add("show"); return; }
+      if (form.newPassword.value !== form.confirmPassword.value) { box.textContent = t("كلمتا المرور غير متطابقتين"); box.classList.add("show"); return; }
+      window.ERP_API.changePassword(form.currentPassword.value, form.newPassword.value).then(function () {
+        closeModal();
+        toast("تم تغيير كلمة المرور بنجاح ✅");
+      }).catch(function (err) {
+        box.textContent = err.message.indexOf("Current password") >= 0 ? t("كلمة المرور الحالية غير صحيحة") : t(err.message);
+        box.classList.add("show");
+      });
+    });
   }
   function bindShell() {
     document.querySelectorAll("[data-page]").forEach(function (a) {
       a.addEventListener("click", function (e) {
         e.preventDefault();
-        state.page = a.dataset.page; state.search = ""; state.filter = ""; state.sidebarOpen = false;
+        state.page = a.dataset.page; state.search = ""; state.filter = ""; state.sidebarOpen = false; state.profileOpen = false;
         render();
       });
     });
-    document.getElementById("logout-btn").addEventListener("click", function () {
-      session = null;
-      window.ERP_API.setToken("");
-      db = emptyDb();
+    document.getElementById("logout-btn").addEventListener("click", doLogout);
+    bindLangButtons(document);
+    var profileBtn = document.getElementById("profile-btn");
+    if (profileBtn) profileBtn.addEventListener("click", function (e) {
+      e.stopPropagation();
+      state.profileOpen = !state.profileOpen;
       render();
-      toast("تم تسجيل الخروج");
     });
+    var menuProfile = document.getElementById("menu-profile");
+    if (menuProfile) menuProfile.addEventListener("click", openProfile);
+    var menuPassword = document.getElementById("menu-password");
+    if (menuPassword) menuPassword.addEventListener("click", openChangePassword);
+    var menuLogout = document.getElementById("menu-logout");
+    if (menuLogout) menuLogout.addEventListener("click", doLogout);
+    if (state.profileOpen) {
+      setTimeout(function () {
+        document.addEventListener("click", function closeMenu(e) {
+          if (!e.target.closest || !e.target.closest(".profile-wrap")) {
+            state.profileOpen = false;
+            document.removeEventListener("click", closeMenu);
+            render();
+          }
+        });
+      }, 0);
+    }
     document.getElementById("hamburger").addEventListener("click", function () {
       state.sidebarOpen = !state.sidebarOpen; render();
     });
@@ -622,9 +1022,9 @@
       state.search = search.value;
       if (state.page === "dashboard" || state.page === "settings" || state.page === "reports") state.page = "products";
       var content = document.getElementById("content");
-      content.innerHTML = pageHtml();
+      content.innerHTML = trHtml(pageHtml());
       bindPage();
-      document.querySelector(".topbar h1").textContent = pageTitle(state.page);
+      document.querySelector(".topbar h1").textContent = t(pageTitle(state.page));
       document.querySelectorAll("[data-page]").forEach(function (a) {
         a.classList.toggle("active", a.dataset.page === state.page);
       });
@@ -706,7 +1106,7 @@
       var d = new Date(); d.setDate(d.getDate() - i);
       var key = d.toISOString().slice(0, 10);
       days.push({
-        label: d.toLocaleDateString("ar-EG", { weekday: "short" }),
+        label: d.toLocaleDateString(locale(), { weekday: "short" }),
         value: sum(db.sales.filter(function (s) { return s.date === key; }), function (s) { return s.total; })
       });
     }
@@ -742,7 +1142,7 @@
       var d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - i);
       var key = d.toISOString().slice(0, 7);
       months.push({
-        label: d.toLocaleDateString("ar-EG", { month: "short" }),
+        label: d.toLocaleDateString(locale(), { month: "short" }),
         sales: sum(db.sales.filter(function (s) { return s.date.slice(0, 7) === key; }), function (s) { return s.total; }),
         purch: sum(db.purchases.filter(function (s) { return s.date.slice(0, 7) === key; }), function (s) { return s.total; })
       });
@@ -766,9 +1166,9 @@
       c.ctx.fillText(m.label, cx, c.h - 22);
     });
     c.ctx.fillStyle = "#14b8a6"; c.ctx.fillRect(c.w / 2 - 90, c.h - 14, 12, 12);
-    c.ctx.fillStyle = c.label; c.ctx.textAlign = "right"; c.ctx.fillText("مبيعات", c.w / 2 - 96, c.h - 3);
+    c.ctx.fillStyle = c.label; c.ctx.textAlign = "right"; c.ctx.fillText(t("مبيعات"), c.w / 2 - 96, c.h - 3);
     c.ctx.fillStyle = "#8b5cf6"; c.ctx.fillRect(c.w / 2 + 30, c.h - 14, 12, 12);
-    c.ctx.fillStyle = c.label; c.ctx.fillText("مشتريات", c.w / 2 + 24, c.h - 3);
+    c.ctx.fillStyle = c.label; c.ctx.fillText(t("مشتريات"), c.w / 2 + 24, c.h - 3);
   }
   function filterOptions(f) {
     if (f.source) return db[f.source].map(function (r) { return [r.id, r.name]; });
@@ -815,7 +1215,8 @@
     if (cfg.filter) {
       html += '<select id="mod-filter"><option value="">' + cfg.filter.label + "</option>" +
         filterOptions(cfg.filter).map(function (o) {
-          return '<option value="' + esc(o[0]) + '"' + (state.filter === String(o[0]) ? " selected" : "") + ">" + esc(o[1]) + "</option>";
+          var label = cfg.filter.source ? esc(o[1]) : esc(t(o[1]));
+          return '<option value="' + esc(o[0]) + '"' + (state.filter === String(o[0]) ? " selected" : "") + ">" + label + "</option>";
         }).join("") + "</select>";
     }
     html += '<button class="btn btn-primary btn-auto" id="mod-add">➕ ' + (cfg.addLabel || ("إضافة " + cfg.singular)) + "</button></div>";
@@ -827,7 +1228,8 @@
         "<th>إجراءات</th></tr></thead><tbody>" +
         rows.map(function (r) {
           return "<tr>" + cfg.columns.map(function (c) { return "<td>" + c[1](r) + "</td>"; }).join("") +
-            '<td><div class="actions"><button class="btn btn-sm" data-edit="' + r.id + '">✏️ تعديل</button>' +
+            '<td><div class="actions">' + (["customers", "suppliers", "employees", "students", "teachers"].indexOf(key) >= 0 ? waBtnHtml(r.phone, r.name) : "") +
+            '<button class="btn btn-sm" data-edit="' + r.id + '">✏️ تعديل</button>' +
             (canDelete() ? '<button class="btn btn-sm btn-danger" data-del="' + r.id + '">🗑️ حذف</button>' : "") +
             "</div></td></tr>";
         }).join("") + "</tbody></table></div>";
@@ -836,7 +1238,7 @@
     return html + "</div>";
   }
   function refreshContent() {
-    document.getElementById("content").innerHTML = pageHtml();
+    document.getElementById("content").innerHTML = trHtml(pageHtml());
     bindPage();
   }
   function bindModule(key) {
@@ -870,7 +1272,8 @@
         : (f.options || []);
       inner = '<select name="' + f.k + '">' + (f.allowEmpty ? '<option value="">— بدون —</option>' : '<option value="">اختر...</option>') +
         options.map(function (o) {
-          return '<option value="' + esc(o[0]) + '"' + (String(val) === String(o[0]) ? " selected" : "") + ">" + esc(o[1]) + "</option>";
+          var label = f.options && f.options.source ? esc(o[1]) : esc(t(o[1]));
+          return '<option value="' + esc(o[0]) + '"' + (String(val) === String(o[0]) ? " selected" : "") + ">" + label + "</option>";
         }).join("") + "</select>";
     } else if (f.type === "textarea") {
       inner = '<textarea name="' + f.k + '" rows="3">' + esc(val) + "</textarea>";
@@ -882,8 +1285,8 @@
     return '<div class="field"><label>' + f.label + (f.required ? " *" : "") + "</label>" + inner + "</div>";
   }
   function openModal(html, wide) {
-    document.getElementById("modal-root").innerHTML =
-      '<div class="modal-overlay" id="modal-overlay"><div class="modal' + (wide ? " wide" : "") + '">' + html + "</div></div>";
+    document.getElementById("modal-root").innerHTML = trHtml(
+      '<div class="modal-overlay" id="modal-overlay"><div class="modal' + (wide ? " wide" : "") + '">' + html + "</div></div>");
     document.getElementById("modal-overlay").addEventListener("click", function (e) {
       if (e.target.id === "modal-overlay") closeModal();
     });
@@ -1207,7 +1610,10 @@
     }).join("\n");
   }
   function exportCsv(name, rows) {
-    downloadFile(name + ".csv", toCsv(rows), "text/csv;charset=utf-8");
+    var translated = rows.map(function (r) {
+      return r.map(function (c) { return typeof c === "string" ? t(c) : c; });
+    });
+    downloadFile(name + ".csv", toCsv(translated), "text/csv;charset=utf-8");
     toast("تم تصدير " + name + ".csv");
   }
   function reportRange() {
@@ -1498,6 +1904,7 @@
       '<div class="field full"><label>اسم الشركة</label><input name="companyName" value="' + esc(s.companyName) + '" required></div>' +
       '<div class="field"><label>العملة</label><input name="currency" value="' + esc(s.currency) + '" required></div>' +
       '<div class="field"><label>نسبة الضريبة الافتراضية %</label><input type="number" name="taxRate" min="0" step="any" value="' + s.taxRate + '"></div>' +
+      '<div class="field"><label>رقم واتساب الشركة</label><input name="whatsapp" value="' + esc(s.whatsapp || "") + '" placeholder="+201234567890"></div>' +
       '<div class="field"><label>المظهر</label><select name="theme">' +
       '<option value="dark"' + (s.theme === "dark" ? " selected" : "") + '>داكن 🌙</option>' +
       '<option value="light"' + (s.theme === "light" ? " selected" : "") + '>فاتح ☀️</option></select></div>' +
@@ -1520,6 +1927,7 @@
       db.settings.currency = form.currency.value.trim() || "EGP";
       db.settings.taxRate = Number(form.taxRate.value) || 0;
       db.settings.theme = form.theme.value;
+      db.settings.whatsapp = form.whatsapp.value.trim();
       window.ERP_API.saveSettings(db.settings).then(function () {
         return reloadDb();
       }).then(function () {
@@ -1530,7 +1938,7 @@
     document.getElementById("export-json").addEventListener("click", function () {
       var backup = JSON.parse(JSON.stringify(db));
       backup.users = (backup.users || []).map(function (u) {
-        return { id: u.id, name: u.name, email: u.email, role: u.role };
+        return { id: u.id, name: u.name, email: u.email, role: u.role, phone: u.phone || "", title: u.title || "", department: u.department || "" };
       });
       downloadFile("erp-backup-" + today() + ".json", JSON.stringify(backup, null, 2), "application/json");
       toast("تم تصدير النسخة الاحتياطية");
@@ -1574,11 +1982,18 @@
       });
     });
   }
+  applyLang();
+  var resetMatch = window.location.search.match(/[?&]reset=([^&]+)/);
+  if (resetMatch) {
+    state.resetToken = decodeURIComponent(resetMatch[1]);
+    state.authView = "reset";
+    window.ERP_API.setToken("");
+  }
   render();
   window.ERP_API.publicSettings().then(function (data) {
     if (data && data.settings) db.settings = data.settings;
   }).catch(function () { return null; }).then(function () {
-    if (!window.ERP_API.token()) {
+    if (!window.ERP_API.token() || state.authView === "reset") {
       booting = false;
       render();
       return null;

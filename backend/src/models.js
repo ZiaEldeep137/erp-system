@@ -1,7 +1,7 @@
 const mongoose = require("mongoose");
 
 const FIELDS = {
-  users: { name: String, email: String, passwordHash: String, role: String },
+  users: { name: String, email: String, passwordHash: String, role: String, phone: String, avatar: String, title: String, department: String, resetTokenHash: String, resetTokenExpires: Number },
   categories: { name: String },
   warehouses: { name: String, location: String, manager: String },
   products: { name: String, sku: String, categoryId: String, price: Number, cost: Number, stock: Number, warehouseId: String },
@@ -24,7 +24,7 @@ const FIELDS = {
   expenses: { title: String, category: String, amount: Number, date: String },
   revenues: { title: String, source: String, amount: Number, date: String },
   activity: { text: String, date: String, user: String },
-  settings: { companyName: String, currency: String, taxRate: Number, theme: String }
+  settings: { companyName: String, currency: String, taxRate: Number, theme: String, whatsapp: String }
 };
 
 const MODEL_NAMES = {
@@ -49,6 +49,14 @@ for (const [collection, fields] of Object.entries(FIELDS)) {
       delete ret._id;
       delete ret.passwordHash;
       delete ret.password;
+      delete ret.resetTokenHash;
+      delete ret.resetTokenExpires;
+      if (ret.role) {
+        ret.phone = ret.phone || "";
+        ret.avatar = ret.avatar || "";
+        ret.title = ret.title || "";
+        ret.department = ret.department || "";
+      }
       delete ret.createdAt;
       delete ret.updatedAt;
       return ret;
