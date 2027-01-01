@@ -7,7 +7,7 @@ const crypto = require("crypto");
 const nodemailer = require("nodemailer");
 const { models, COLLECTIONS } = require("./models");
 const { seedIfEmpty, resetCompanyData, importCompanyData } = require("./seed");
-const { MODULES, ACTIVITY_MODULES, COMPANY_ROLES, can, permissionsFor } = require("./permissions");
+const { MODULES, ACTIONS, ACTIVITIES, ACTIVITY_MODULES, COMPANY_ROLES, can, canCapability, canReport, allowedReports, REPORT_TYPES, sanitizeCustomPermissions, effectivePermissions, catalog } = require("./permissions");
 
 const app = express();
 const JWT_SECRET = process.env.JWT_SECRET || "dev-secret-change-me";
@@ -48,7 +48,8 @@ async function requireDb(req, res, next) {
 function publicUser(user) {
   return {
     id: user._id, companyId: user.companyId || "", name: user.name, email: user.email,
-    role: user.role, phone: user.phone || "", avatar: user.avatar || "",
+    role: user.role, customPermissions: sanitizeCustomPermissions(user.customPermissions),
+    phone: user.phone || "", avatar: user.avatar || "",
     title: user.title || "", department: user.department || ""
   };
 }
@@ -60,6 +61,11 @@ function publicCompany(company) {
   c.enabledModules = c.enabledModules && c.enabledModules.length
     ? c.enabledModules
     : (ACTIVITY_MODULES[c.activity] || ACTIVITY_MODULES.all);
+  const activity = ACTIVITIES[c.activity] || ACTIVITIES.all;
+  c.activityLabelAr = activity.labelAr;
+  c.activityLabelEn = activity.labelEn;
+  c.activityIcon = activity.icon;
+  c.suggestedRoles = activity.suggestedRoles;
   return c;
 }
 
@@ -124,6 +130,7 @@ async function auth(req, res, next) {
     if (blocked) return res.status(403).json({ error: blocked, code: "company_blocked" });
     req.company = publicCompany(company);
   }
+  req.effective = effectivePermissions(req.user, req.company);
   next();
 }
 
@@ -136,15 +143,120 @@ function requireRole(roles) {
 
 function requirePermission(module, action) {
   return function (req, res, next) {
-    if (!can(req.user.role, module, action)) {
-      return res.status(403).json({ error: "Forbidden: role " + req.user.role + " cannot " + action + " " + module });
-    }
-    if (req.company && module !== "dashboard" && module !== "activity" &&
-        !(req.company.enabledModules || []).includes(module)) {
+    if (req.company && !(req.company.enabledModules || []).includes(module)) {
       return res.status(403).json({ error: "Module " + module + " is not enabled for your company" });
+    }
+    if (!can(req.user, module, action, req.company)) {
+      return res.status(403).json({ error: "Forbidden: you cannot " + action + " " + module });
     }
     next();
   };
+}
+
+function requireCapability(capability) {
+  return function (req, res, next) {
+    if (!canCapability(req.user, capability, req.company)) {
+      return res.status(403).json({ error: "Forbidden: missing capability " + capability });
+    }
+    next();
+  };
+}
+
+function permissionPayload(user, company) {
+  const effective = effectivePermissions(user, company);
+  return {
+    permissions: effective.modules,
+    effectivePermissions: effective,
+    capabilities: effective.capabilities,
+    allowedReports: allowedReports(user, company),
+    catalog: catalog()
+  };
+}
+
+function maskDoc(collection, doc, req) {
+  const out = doc && doc.toJSON ? doc.toJSON() : { ...(doc || {}) };
+  if (out._id && !out.id) out.id = out._id;
+  delete out._id;
+  delete out.passwordHash;
+  delete out.password;
+  delete out.resetTokenHash;
+  delete out.resetTokenExpires;
+  if (collection === "users") out.customPermissions = sanitizeCustomPermissions(out.customPermissions);
+  if (collection === "employees" && !canCapability(req.user, "employees.view_salary", req.company) &&
+      !canCapability(req.user, "payroll.view_salaries", req.company)) delete out.salary;
+  if (collection === "teachers" && !canCapability(req.user, "payroll.view_salaries", req.company)) delete out.salary;
+  if (collection === "products" && !canCapability(req.user, "sales.view_cost", req.company)) delete out.cost;
+  if (collection === "payroll" && !canCapability(req.user, "payroll.view_salaries", req.company)) {
+    delete out.base;
+    delete out.bonus;
+    delete out.deductions;
+    delete out.net;
+  }
+  return out;
+}
+
+function grantExcess(actor, targetUser, company) {
+  const actorEff = effectivePermissions(actor, company);
+  const targetEff = effectivePermissions(targetUser, company);
+  const modules = [];
+  const capabilities = [];
+  for (const [module, actions] of Object.entries(targetEff.modules)) {
+    for (const action of actions) {
+      if (!(actorEff.modules[module] || []).includes(action)) modules.push(module + "." + action);
+    }
+  }
+  for (const [cap, allowed] of Object.entries(targetEff.capabilities)) {
+    if (allowed && !actorEff.capabilities[cap]) capabilities.push(cap);
+  }
+  const reports = [];
+  for (const [type, allowed] of Object.entries(targetEff.reports || {})) {
+    if (allowed && !(actorEff.reports || {})[type]) reports.push("reports." + type);
+  }
+  return { modules, capabilities, reports, actorEff, targetEff };
+}
+
+function clampToActor(actor, targetUser, company) {
+  const excess = grantExcess(actor, targetUser, company);
+  const custom = sanitizeCustomPermissions(targetUser.customPermissions) || { modules: {}, capabilities: {} };
+  for (const item of excess.modules) {
+    const [module, action] = item.split(".");
+    custom.modules[module] = custom.modules[module] || {};
+    custom.modules[module][action] = false;
+  }
+  for (const cap of excess.capabilities) custom.capabilities[cap] = false;
+  custom.reports = custom.reports || {};
+  for (const item of excess.reports || []) custom.reports[item.replace("reports.", "")] = false;
+  return sanitizeCustomPermissions(custom);
+}
+
+function validateUserManagement(req, oldUser, merged, explicitCustom) {
+  const actor = req.user;
+  if (actor.role === "superadmin") return "";
+  if (!canCapability(actor, "users.manage", req.company)) return "Forbidden: missing capability users.manage";
+  if (merged.role === "superadmin") return "You cannot create or promote a superadmin account";
+  if (actor.role === "manager") {
+    if (oldUser && ["admin", "superadmin"].includes(oldUser.role)) {
+      return "Manager cannot edit admin or superadmin accounts";
+    }
+    if (merged.role === "admin") return "Manager cannot create or promote admin accounts";
+  }
+  if (oldUser && oldUser._id === actor.id &&
+      (merged.role !== oldUser.role ||
+       JSON.stringify(sanitizeCustomPermissions(merged.customPermissions)) !==
+       JSON.stringify(sanitizeCustomPermissions(oldUser.customPermissions)))) {
+    return "You cannot change your own role or permissions";
+  }
+  if (actor.role === "manager") {
+    const excess = grantExcess(actor, merged, req.company);
+    if ((excess.modules.length || excess.capabilities.length || excess.reports.length) && explicitCustom) {
+      return "Manager cannot grant permissions beyond his own: " +
+        excess.modules.concat(excess.capabilities, excess.reports).join(", ");
+    }
+    if (excess.modules.length || excess.capabilities.length || excess.reports.length) {
+      merged.customPermissions = clampToActor(actor, merged, req.company);
+    }
+  }
+  return "";
 }
 
 function newId(collection) {
@@ -162,6 +274,9 @@ function cleanBody(collection, body) {
   if (collection !== "users") {
     delete doc.password;
     delete doc.passwordHash;
+    delete doc.customPermissions;
+  } else if (Object.prototype.hasOwnProperty.call(doc, "customPermissions")) {
+    doc.customPermissions = sanitizeCustomPermissions(doc.customPermissions);
   }
   return doc;
 }
@@ -216,11 +331,19 @@ app.post("/api/auth/login", requireDb, async (req, res) => {
   }
   const payload = publicUser(user);
   const token = jwt.sign(payload, JWT_SECRET, { expiresIn: "7d" });
-  res.json({ token, user: payload, company, permissions: permissionsFor(user.role) });
+  res.json({ token, user: payload, company, ...permissionPayload(payload, company) });
 });
 
 app.get("/api/auth/me", requireDb, auth, async (req, res) => {
-  res.json({ user: req.user, company: req.company, permissions: permissionsFor(req.user.role) });
+  res.json({ user: req.user, company: req.company, ...permissionPayload(req.user, req.company) });
+});
+
+app.get("/api/permissions/catalog", requireDb, auth, async (req, res) => {
+  res.json(catalog());
+});
+
+app.get("/api/platform/activities", requireDb, auth, requireRole(["superadmin"]), async (req, res) => {
+  res.json({ activities: ACTIVITIES, catalog: catalog() });
 });
 
 app.put("/api/auth/profile", requireDb, auth, async (req, res) => {
@@ -357,13 +480,18 @@ function cleanCompanyBody(body, existing) {
   if (!doc.slug && doc.name && !existing) {
     doc.slug = "company-" + Date.now().toString(36);
   }
-  if (doc.activity && !ACTIVITY_MODULES[doc.activity]) doc.activity = "all";
-  if (!Array.isArray(doc.enabledModules) || !doc.enabledModules.length) {
-    if (!existing || doc.activity) doc.enabledModules = ACTIVITY_MODULES[doc.activity || (existing && existing.activity) || "all"];
-  } else {
+  if (doc.activity !== undefined && !ACTIVITIES[doc.activity]) {
+    throw new Error("Invalid activity: " + doc.activity);
+  }
+  if (Array.isArray(doc.enabledModules)) {
     doc.enabledModules = doc.enabledModules.filter((m) => MODULES.includes(m) && m !== "platform");
     if (!doc.enabledModules.includes("dashboard")) doc.enabledModules.unshift("dashboard");
+  } else if (!existing || (doc.activity && doc.activity !== existing.activity)) {
+    doc.enabledModules = (ACTIVITY_MODULES[doc.activity || (existing && existing.activity) || "all"]).slice();
+  } else {
+    delete doc.enabledModules;
   }
+  for (const key of Object.keys(doc)) if (doc[key] === undefined) delete doc[key];
   if (doc.plan && !["free", "basic", "pro", "enterprise"].includes(doc.plan)) doc.plan = "basic";
   if (doc.subscriptionStatus && !["active", "trial", "suspended", "expired"].includes(doc.subscriptionStatus)) {
     doc.subscriptionStatus = "active";
@@ -376,6 +504,9 @@ function cleanCompanyBody(body, existing) {
 app.post("/api/platform/companies", requireDb, auth, requireRole(["superadmin"]), async (req, res) => {
   const body = req.body || {};
   if (!String(body.name || "").trim()) return res.status(400).json({ error: "Company name is required" });
+  if (!body.activity || !ACTIVITIES[body.activity]) {
+    return res.status(400).json({ error: "Company activity is required and must be a known activity" });
+  }
   if (!String(body.adminEmail || "").trim() || !String(body.adminPassword || "")) {
     return res.status(400).json({ error: "Company admin email and password are required" });
   }
@@ -462,12 +593,64 @@ app.delete("/api/platform/companies/:id", requireDb, auth, requireRole(["superad
   res.json({ ok: true, id: req.params.id });
 });
 
+app.get("/api/platform/companies/:id/users", requireDb, auth, requireRole(["superadmin"]), async (req, res) => {
+  const company = await models.companies.findById(req.params.id).lean();
+  if (!company) return res.status(404).json({ error: "Company not found" });
+  const users = await models.users.find({ companyId: company._id }).sort({ createdAt: 1 });
+  res.json({ company: publicCompany(company), users: users.map((u) => publicUser(u.toObject())) });
+});
+
+app.put("/api/platform/companies/:id/users/:userId/permissions", requireDb, auth, requireRole(["superadmin"]), async (req, res) => {
+  const company = await models.companies.findById(req.params.id).lean();
+  if (!company) return res.status(404).json({ error: "Company not found" });
+  const user = await models.users.findOne({ _id: req.params.userId, companyId: company._id });
+  if (!user) return res.status(404).json({ error: "User not found in this company" });
+  const body = req.body || {};
+  if (body.role !== undefined) {
+    if (!COMPANY_ROLES.includes(body.role)) return res.status(400).json({ error: "Invalid company role" });
+    user.role = body.role;
+  }
+  if (Object.prototype.hasOwnProperty.call(body, "customPermissions")) {
+    user.customPermissions = sanitizeCustomPermissions(body.customPermissions);
+  }
+  await user.save();
+  const payload = publicUser(user.toObject());
+  res.json({ user: payload, ...permissionPayload(payload, publicCompany(company)) });
+});
+
+app.put("/api/users/:id/permissions", requireDb, auth, async (req, res) => {
+  if (req.user.role === "superadmin") {
+    return res.status(403).json({ error: "Super admin uses platform user endpoints" });
+  }
+  if (!can(req.user, "users", "edit", req.company) || !canCapability(req.user, "users.manage", req.company)) {
+    return res.status(403).json({ error: "Forbidden: missing capability users.manage" });
+  }
+  const user = await models.users.findOne({ _id: req.params.id, companyId: req.user.companyId });
+  if (!user) return res.status(404).json({ error: "Not found" });
+  const old = user.toObject();
+  const body = req.body || {};
+  const merged = { ...old };
+  if (body.role !== undefined) {
+    if (!COMPANY_ROLES.includes(body.role)) return res.status(400).json({ error: "Invalid company role" });
+    merged.role = body.role;
+  }
+  const explicitCustom = Object.prototype.hasOwnProperty.call(body, "customPermissions");
+  if (explicitCustom) merged.customPermissions = sanitizeCustomPermissions(body.customPermissions);
+  const guardError = validateUserManagement(req, old, merged, explicitCustom);
+  if (guardError) return res.status(403).json({ error: guardError });
+  user.role = merged.role;
+  user.customPermissions = sanitizeCustomPermissions(merged.customPermissions);
+  await user.save();
+  const payload = publicUser(user.toObject());
+  res.json({ user: payload, ...permissionPayload(payload, req.company) });
+});
+
 app.get("/api/bootstrap", requireDb, auth, async (req, res) => {
   if (req.user.role === "superadmin") {
     const companies = await models.companies.find({}).sort({ createdAt: 1 }).lean();
     const rows = [];
     for (const company of companies) rows.push(await companyStats(company));
-    const data = { settings: await getSettings(""), company: null, companies: rows, permissions: permissionsFor(req.user.role), user: req.user };
+    const data = { settings: await getSettings(""), company: null, companies: rows, ...permissionPayload(req.user, null), user: req.user };
     COLLECTIONS.forEach((c) => { data[c] = c === "users" ? [req.user] : []; });
     return res.json(data);
   }
@@ -475,21 +658,16 @@ app.get("/api/bootstrap", requireDb, auth, async (req, res) => {
     settings: await getSettings(req.user.companyId),
     company: req.company,
     companies: [req.company],
-    permissions: permissionsFor(req.user.role),
+    ...permissionPayload(req.user, req.company),
     user: req.user
   };
   for (const collection of COLLECTIONS) {
-    if (!can(req.user.role, collection, "view") ||
-        (collection !== "activity" && !(req.company.enabledModules || []).includes(collection))) {
+    if (!can(req.user, collection, "view", req.company)) {
       data[collection] = collection === "users" ? [req.user] : [];
       continue;
     }
-    if (collection === "users" && req.user.role !== "admin") {
-      data.users = [req.user];
-      continue;
-    }
     const docs = await models[collection].find({ companyId: req.user.companyId }).sort({ createdAt: -1 });
-    data[collection] = docs.map((d) => d.toJSON());
+    data[collection] = docs.map((d) => maskDoc(collection, d, req));
   }
   res.json(data);
 });
@@ -623,8 +801,8 @@ app.get("/api/dashboard", requireDb, auth, requirePermission("dashboard", "view"
     income: salesTotal + revenuesTotal + feesTotal,
     outgo: purchasesTotal + expensesTotal,
     net: salesTotal + revenuesTotal + feesTotal - purchasesTotal - expensesTotal,
-    inventoryValue: products.reduce((a, p) => a + (p.stock || 0) * (p.cost || 0), 0),
-    payrollNet: sum(payroll, "net"),
+    inventoryValue: canCapability(req.user, "sales.view_cost", req.company) ? products.reduce((a, p) => a + (p.stock || 0) * (p.cost || 0), 0) : null,
+    payrollNet: canCapability(req.user, "payroll.view_salaries", req.company) ? sum(payroll, "net") : null,
     counts: {
       products: products.length, customers: customers.length,
       employees: employees.length, students: students.length,
@@ -654,10 +832,10 @@ app.get("/api/reports/summary", requireDb, auth, requirePermission("reports", "v
     profit: sum(sales, "total") + sum(revenues, "amount") + sum(fees, "amount") - sum(purchases, "total") - sum(expenses, "amount"),
     inventory: {
       products: products.length,
-      value: products.reduce((a, p) => a + (p.stock || 0) * (p.cost || 0), 0),
+      value: canCapability(req.user, "sales.view_cost", req.company) ? products.reduce((a, p) => a + (p.stock || 0) * (p.cost || 0), 0) : null,
       lowStock: products.filter((p) => (p.stock || 0) <= 5).map((p) => ({ id: p._id, name: p.name, stock: p.stock }))
     },
-    payroll: { count: payroll.length, net: sum(payroll, "net") },
+    payroll: { count: payroll.length, net: canCapability(req.user, "payroll.view_salaries", req.company) ? sum(payroll, "net") : null },
     attendance: {
       present: attendance.filter((a) => a.status === "present").length,
       absent: attendance.filter((a) => a.status === "absent").length,
@@ -671,6 +849,9 @@ app.get("/api/reports/summary", requireDb, auth, requirePermission("reports", "v
     }
   };
   if (req.query.format === "csv") {
+    if (!canCapability(req.user, "reports.export", req.company)) {
+      return res.status(403).json({ error: "Forbidden: missing capability reports.export" });
+    }
     const rows = [
       ["section", "metric", "value"],
       ["sales", "total", summary.sales.total],
@@ -688,9 +869,296 @@ app.get("/api/reports/summary", requireDb, auth, requirePermission("reports", "v
   res.json(summary);
 });
 
-app.put("/api/settings", requireDb, auth, requirePermission("settings", "edit"), async (req, res) => {
+
+async function buildReport(req, type) {
+  const companyId = req.user.companyId;
+  const from = req.query.from || "";
+  const to = req.query.to || "";
+  const inRange = (row) => {
+    const date = row.date || (row.month ? row.month + "-01" : "");
+    return (!from || date >= from) && (!to || date <= to);
+  };
+  const load = async (c, filterDate) => {
+    const rows = await models[c].find({ companyId }).lean();
+    return filterDate ? rows.filter(inRange) : rows;
+  };
+  const [sales, purchases, expenses, revenues, fees, attendanceAll, products, customers, suppliers,
+    employees, departments, payroll, tasksAll, stockMovements, warehouses, students, classes, grades, teachers] =
+    await Promise.all([
+      load("sales", true), load("purchases", true), load("expenses", true), load("revenues", true),
+      load("fees", true), load("attendance", true), load("products"), load("customers"), load("suppliers"),
+      load("employees"), load("departments"), load("payroll", true), load("tasks", true),
+      load("stockMovements", true), load("warehouses"), load("students"), load("classes"), load("grades"), load("teachers")
+    ]);
+  const nameMap = (rows) => Object.fromEntries(rows.map((r) => [r._id, r.name || "—"]));
+  const customerNames = nameMap(customers);
+  const supplierNames = nameMap(suppliers);
+  const productNames = nameMap(products);
+  const employeeNames = nameMap(employees);
+  const departmentNames = nameMap(departments);
+  const warehouseNames = nameMap(warehouses);
+  const studentNames = nameMap(students);
+  const classNames = nameMap(classes);
+  const sum = (rows, key) => rows.reduce((a, r) => a + (Number(r[key]) || 0), 0);
+  const group = (rows, keyFn, valFn) => {
+    const map = {};
+    rows.forEach((r) => {
+      const k = keyFn(r) || "—";
+      map[k] = (map[k] || 0) + valFn(r);
+    });
+    return Object.entries(map).map(([key, value]) => ({ key, value })).sort((a, b) => b.value - a.value);
+  };
+  const statusAr = { paid: "مدفوعة", pending: "معلقة", partial: "مدفوعة جزئياً", unpaid: "غير مدفوعة", present: "حاضر", absent: "غائب", late: "متأخر", todo: "قيد الانتظار", doing: "قيد التنفيذ", done: "مكتملة", active: "نشط", inactive: "غير نشط", onleave: "في إجازة" };
+  const ownEmployeeIds = employees.filter((e) => e.email && req.user.email && e.email.toLowerCase() === req.user.email.toLowerCase()).map((e) => e._id);
+  const ownScope = !["admin", "manager", "hr"].includes(req.user.role);
+  const attendance = ownScope
+    ? attendanceAll.filter((a) => ownEmployeeIds.includes(a.employeeId) || a.employeeId === req.user.id)
+    : attendanceAll;
+  const tasks = ownScope
+    ? tasksAll.filter((t) => ownEmployeeIds.includes(t.assigneeId) || t.assigneeId === req.user.id)
+    : tasksAll;
+  const card = (labelAr, labelEn, value, money) => ({ labelAr, labelEn, value, money: !!money });
+  const col = (key, labelAr, labelEn, money) => ({ key, labelAr, labelEn, money: !!money });
+  const def = REPORT_TYPES[type];
+  const base = {
+    type, category: def.category, titleAr: def.labelAr, titleEn: def.labelEn, icon: def.icon,
+    from, to, company: req.company ? { name: req.company.name, logo: req.company.logo || "", primaryColor: req.company.primaryColor || "" } : null,
+    generatedAt: new Date().toISOString()
+  };
+  const canCost = canCapability(req.user, "sales.view_cost", req.company);
+  const canSalary = canCapability(req.user, "payroll.view_salaries", req.company);
+
+  if (type === "sales") {
+    const byDate = group(sales, (s) => s.date, (s) => s.total || 0).sort((a, b) => a.key.localeCompare(b.key));
+    return { ...base,
+      summary: [card("إجمالي المبيعات", "Total Sales", sum(sales, "total"), true), card("عدد الفواتير", "Invoices", sales.length), card("المدفوع", "Paid", sum(sales.filter((s) => s.status === "paid"), "total"), true), card("المعلق", "Pending", sum(sales.filter((s) => s.status === "pending"), "total"), true)],
+      columns: [col("number", "الرقم", "Number"), col("customer", "العميل", "Customer"), col("date", "التاريخ", "Date"), col("subtotal", "المجموع الفرعي", "Subtotal", true), col("discount", "الخصم", "Discount", true), col("tax", "الضريبة", "Tax", true), col("total", "الإجمالي", "Total", true), col("status", "الحالة", "Status")],
+      rows: sales.map((s) => ({ number: s.number, customer: customerNames[s.customerId] || "—", date: s.date, subtotal: s.subtotal || 0, discount: s.discount || 0, tax: s.tax || 0, total: s.total || 0, status: statusAr[s.status] || s.status })),
+      chart: { labels: byDate.map((g) => g.key), values: byDate.map((g) => g.value), money: true } };
+  }
+  if (type === "top_products") {
+    const map = {};
+    sales.forEach((s) => (s.items || []).forEach((i) => {
+      const key = i.productId || i.name;
+      if (!map[key]) map[key] = { product: i.name || productNames[i.productId] || "—", qty: 0, revenue: 0 };
+      map[key].qty += Number(i.qty) || 0;
+      map[key].revenue += (Number(i.qty) || 0) * (Number(i.price) || 0);
+    }));
+    const rows = Object.values(map).sort((a, b) => b.revenue - a.revenue);
+    return { ...base,
+      summary: [card("منتجات مباعة", "Products Sold", rows.length), card("إجمالي الكمية", "Total Quantity", sum(rows, "qty")), card("إجمالي الإيراد", "Total Revenue", sum(rows, "revenue"), true)],
+      columns: [col("product", "المنتج", "Product"), col("qty", "الكمية المباعة", "Quantity Sold"), col("revenue", "الإيراد", "Revenue", true)],
+      rows,
+      chart: { labels: rows.slice(0, 8).map((r) => r.product), values: rows.slice(0, 8).map((r) => r.revenue), money: true } };
+  }
+  if (type === "customers") {
+    const rows = customers.map((c) => {
+      const invoices = sales.filter((s) => s.customerId === c._id);
+      return { customer: c.name, company: c.company || "", phone: c.phone || "", city: c.city || "", invoices: invoices.length, total: sum(invoices, "total"), balance: c.balance || 0 };
+    }).sort((a, b) => b.balance - a.balance);
+    return { ...base,
+      summary: [card("عدد العملاء", "Customers", rows.length), card("إجمالي المشتريات", "Total Purchases", sum(rows, "total"), true), card("أرصدة معلقة", "Pending Balances", sum(rows, "balance"), true)],
+      columns: [col("customer", "العميل", "Customer"), col("company", "الشركة / الجهة", "Company"), col("phone", "الهاتف", "Phone"), col("city", "المدينة", "City"), col("invoices", "الفواتير", "Invoices"), col("total", "إجمالي المشتريات", "Total Purchases", true), col("balance", "الرصيد المعلق", "Pending Balance", true)],
+      rows,
+      chart: { labels: rows.slice(0, 8).map((r) => r.customer), values: rows.slice(0, 8).map((r) => r.balance), money: true } };
+  }
+  if (type === "purchases") {
+    return { ...base,
+      summary: [card("إجمالي المشتريات", "Total Purchases", sum(purchases, "total"), true), card("عدد الفواتير", "Invoices", purchases.length), card("المدفوع", "Paid", sum(purchases.filter((s) => s.status === "paid"), "total"), true), card("المعلق", "Pending", sum(purchases.filter((s) => s.status === "pending"), "total"), true)],
+      columns: [col("number", "الرقم", "Number"), col("supplier", "المورد", "Supplier"), col("date", "التاريخ", "Date"), col("total", "الإجمالي", "Total", true), col("status", "الحالة", "Status")],
+      rows: purchases.map((s) => ({ number: s.number, supplier: supplierNames[s.supplierId] || "—", date: s.date, total: s.total || 0, status: statusAr[s.status] || s.status })),
+      chart: { labels: group(purchases, (s) => supplierNames[s.supplierId], (s) => s.total || 0).slice(0, 8).map((g) => g.key), values: group(purchases, (s) => supplierNames[s.supplierId], (s) => s.total || 0).slice(0, 8).map((g) => g.value), money: true } };
+  }
+  if (type === "suppliers") {
+    const rows = suppliers.map((c) => {
+      const invoices = purchases.filter((s) => s.supplierId === c._id);
+      return { supplier: c.name, contact: c.contact || "", phone: c.phone || "", city: c.city || "", invoices: invoices.length, total: sum(invoices, "total"), balance: c.balance || 0 };
+    }).sort((a, b) => b.balance - a.balance);
+    return { ...base,
+      summary: [card("عدد الموردين", "Suppliers", rows.length), card("إجمالي المشتريات", "Total Purchases", sum(rows, "total"), true), card("أرصدة معلقة", "Pending Balances", sum(rows, "balance"), true)],
+      columns: [col("supplier", "المورد", "Supplier"), col("contact", "مسؤول التواصل", "Contact"), col("phone", "الهاتف", "Phone"), col("city", "المدينة", "City"), col("invoices", "الفواتير", "Invoices"), col("total", "إجمالي المشتريات", "Total Purchases", true), col("balance", "الرصيد المعلق", "Pending Balance", true)],
+      rows };
+  }
+  if (type === "profit") {
+    const salesTotal = sum(sales, "total"), purchasesTotal = sum(purchases, "total");
+    const expensesTotal = sum(expenses, "amount"), revenuesTotal = sum(revenues, "amount"), feesTotal = sum(fees, "amount");
+    const income = salesTotal + revenuesTotal + feesTotal;
+    const net = income - purchasesTotal - expensesTotal;
+    const rows = [
+      { item: "المبيعات", value: salesTotal }, { item: "إيرادات", value: revenuesTotal },
+      { item: "رسوم مدرسية محصلة", value: feesTotal }, { item: "المشتريات", value: purchasesTotal },
+      { item: "مصروفات", value: expensesTotal }, { item: "صافي الربح", value: net }
+    ];
+    return { ...base,
+      summary: [card("إجمالي الدخل", "Total Income", income, true), card("إجمالي المصروفات", "Total Outgo", purchasesTotal + expensesTotal, true), card("صافي الربح", "Net Profit", net, true), card("هامش الربح %", "Profit Margin %", income ? Math.round(net / income * 100) : 0)],
+      columns: [col("item", "البند", "Item"), col("value", "القيمة", "Value", true)],
+      rows,
+      chart: { labels: rows.map((r) => r.item), values: rows.map((r) => r.value), money: true } };
+  }
+  if (type === "expenses" || type === "revenues") {
+    const source = type === "expenses" ? expenses : revenues;
+    const grouped = group(source, (e) => type === "expenses" ? e.category : e.source, (e) => e.amount || 0);
+    return { ...base,
+      summary: [card(type === "expenses" ? "إجمالي المصروفات" : "إجمالي الإيرادات", type === "expenses" ? "Total Expenses" : "Total Revenues", sum(source, "amount"), true), card("عدد البنود", "Items", source.length)],
+      columns: [col("title", "البيان", "Description"), col("group", type === "expenses" ? "التصنيف" : "المصدر", type === "expenses" ? "Category" : "Source"), col("amount", "المبلغ", "Amount", true), col("date", "التاريخ", "Date")],
+      rows: source.map((e) => ({ title: e.title, group: type === "expenses" ? e.category : e.source, amount: e.amount || 0, date: e.date })),
+      chart: { labels: grouped.slice(0, 8).map((g) => g.key), values: grouped.slice(0, 8).map((g) => g.value), money: true } };
+  }
+  if (type === "inventory" || type === "low_stock") {
+    const list = type === "low_stock" ? products.filter((p) => (p.stock || 0) <= 5) : products;
+    const rows = list.map((p) => ({
+      product: p.name, sku: p.sku || "", warehouse: warehouseNames[p.warehouseId] || "—",
+      stock: p.stock || 0, cost: canCost ? p.cost || 0 : null, price: p.price || 0,
+      value: canCost ? (p.stock || 0) * (p.cost || 0) : null,
+      status: (p.stock || 0) <= 5 ? "منخفض — يحتاج طلب" : "متوفر"
+    })).sort((a, b) => a.stock - b.stock);
+    return { ...base,
+      summary: [card("عدد المنتجات", "Products", rows.length), card("منتجات منخفضة", "Low Stock", products.filter((p) => (p.stock || 0) <= 5).length), card("قيمة المخزون", "Inventory Value", canCost ? rows.reduce((a, r) => a + (r.value || 0), 0) : null, true), card("إجمالي القطع", "Total Units", sum(rows, "stock"))],
+      columns: [col("product", "المنتج", "Product"), col("sku", "SKU", "SKU"), col("warehouse", "المخزن", "Warehouse"), col("stock", "المخزون", "Stock"), col("cost", "التكلفة", "Cost", true), col("price", "سعر البيع", "Selling Price", true), col("value", "قيمة المخزون", "Inventory Value", true), col("status", "الحالة", "Status")],
+      rows,
+      chart: { labels: rows.slice(0, 8).map((r) => r.product), values: rows.slice(0, 8).map((r) => r.stock) } };
+  }
+  if (type === "stock_movements") {
+    return { ...base,
+      summary: [card("عدد الحركات", "Movements", stockMovements.length), card("دخول", "In", stockMovements.filter((m) => (m.qty || 0) > 0).reduce((a, m) => a + m.qty, 0)), card("خروج", "Out", Math.abs(stockMovements.filter((m) => (m.qty || 0) < 0).reduce((a, m) => a + m.qty, 0)))],
+      columns: [col("product", "المنتج", "Product"), col("type", "النوع", "Type"), col("qty", "الكمية", "Quantity"), col("date", "التاريخ", "Date"), col("ref", "المرجع", "Reference"), col("note", "ملاحظة", "Note")],
+      rows: stockMovements.map((m) => ({ product: productNames[m.productId] || "—", type: m.type, qty: m.qty || 0, date: m.date, ref: m.ref || "", note: m.note || "" })) };
+  }
+  if (type === "warehouse_value") {
+    const rows = warehouses.map((w) => {
+      const items = products.filter((p) => p.warehouseId === w._id);
+      return { warehouse: w.name, location: w.location || "", manager: w.manager || "", products: items.length, units: sum(items, "stock"), value: canCost ? items.reduce((a, p) => a + (p.stock || 0) * (p.cost || 0), 0) : null };
+    }).sort((a, b) => (b.value || 0) - (a.value || 0));
+    return { ...base,
+      summary: [card("عدد المخازن", "Warehouses", rows.length), card("إجمالي القطع", "Total Units", sum(rows, "units")), card("قيمة المخزون", "Inventory Value", canCost ? rows.reduce((a, r) => a + (r.value || 0), 0) : null, true)],
+      columns: [col("warehouse", "المخزن", "Warehouse"), col("location", "الموقع", "Location"), col("manager", "المسؤول", "Manager"), col("products", "عدد المنتجات", "Products"), col("units", "إجمالي القطع", "Total Units"), col("value", "قيمة المخزون", "Inventory Value", true)],
+      rows,
+      chart: { labels: rows.map((r) => r.warehouse), values: rows.map((r) => r.value || 0), money: true } };
+  }
+  if (type === "attendance") {
+    const counts = { present: 0, absent: 0, late: 0 };
+    attendance.forEach((a) => { if (counts[a.status] !== undefined) counts[a.status] += 1; });
+    return { ...base,
+      summary: [card("حضور", "Present", counts.present), card("تأخير", "Late", counts.late), card("غياب", "Absent", counts.absent), card("إجمالي السجلات", "Records", attendance.length)],
+      columns: [col("employee", "الموظف", "Employee"), col("date", "التاريخ", "Date"), col("checkIn", "وقت الحضور", "Check In"), col("checkOut", "وقت الانصراف", "Check Out"), col("status", "الحالة", "Status")],
+      rows: attendance.map((a) => ({ employee: employeeNames[a.employeeId] || "—", date: a.date, checkIn: a.checkIn || "", checkOut: a.checkOut || "", status: statusAr[a.status] || a.status })),
+      chart: { labels: ["حاضر", "متأخر", "غائب"], values: [counts.present, counts.late, counts.absent] } };
+  }
+  if (type === "payroll") {
+    const byMonth = group(payroll, (p) => p.month, (p) => canSalary ? p.net || 0 : 0).sort((a, b) => a.key.localeCompare(b.key));
+    return { ...base,
+      summary: [card("عدد السجلات", "Records", payroll.length), card("إجمالي صافي الرواتب", "Total Net Payroll", canSalary ? sum(payroll, "net") : null, true)],
+      columns: [col("employee", "الموظف", "Employee"), col("month", "الشهر", "Month"), col("base", "الأساسي", "Base", true), col("bonus", "المكافآت", "Bonuses", true), col("deductions", "الخصومات", "Deductions", true), col("net", "الصافي", "Net", true)],
+      rows: payroll.map((p) => ({ employee: employeeNames[p.employeeId] || "—", month: p.month, base: canSalary ? p.base || 0 : null, bonus: canSalary ? p.bonus || 0 : null, deductions: canSalary ? p.deductions || 0 : null, net: canSalary ? p.net || 0 : null })),
+      chart: { labels: byMonth.map((g) => g.key), values: byMonth.map((g) => g.value), money: true } };
+  }
+  if (type === "employees") {
+    const rows = employees.map((e) => ({
+      employee: e.name, department: departmentNames[e.departmentId] || "—", position: e.position || "",
+      salary: canSalary || canCapability(req.user, "employees.view_salary", req.company) ? e.salary || 0 : null,
+      hireDate: e.hireDate || "", status: statusAr[e.status] || e.status || "", phone: e.phone || "", email: e.email || ""
+    }));
+    const byDept = group(employees, (e) => departmentNames[e.departmentId], () => 1);
+    return { ...base,
+      summary: [card("عدد الموظفين", "Employees", rows.length), card("عدد الأقسام", "Departments", departments.length), card("إجمالي الرواتب", "Total Salaries", canSalary ? sum(rows, "salary") : null, true)],
+      columns: [col("employee", "الموظف", "Employee"), col("department", "القسم", "Department"), col("position", "المسمى الوظيفي", "Job Title"), col("salary", "الراتب", "Salary", true), col("hireDate", "تاريخ التعيين", "Hire Date"), col("status", "الحالة", "Status"), col("phone", "الهاتف", "Phone"), col("email", "البريد", "Email")],
+      rows,
+      chart: { labels: byDept.map((g) => g.key), values: byDept.map((g) => g.value) } };
+  }
+  if (type === "tasks") {
+    const counts = { todo: 0, doing: 0, done: 0 };
+    tasks.forEach((t) => { if (counts[t.status] !== undefined) counts[t.status] += 1; });
+    return { ...base,
+      summary: [card("إجمالي المهام", "Tasks", tasks.length), card("قيد الانتظار", "To Do", counts.todo), card("قيد التنفيذ", "In Progress", counts.doing), card("مكتملة", "Done", counts.done)],
+      columns: [col("title", "المهمة", "Task"), col("assignee", "المسؤول", "Assignee"), col("status", "الحالة", "Status"), col("dueDate", "الاستحقاق", "Due Date")],
+      rows: tasks.map((t) => ({ title: t.title, assignee: employeeNames[t.assigneeId] || "—", status: statusAr[t.status] || t.status, dueDate: t.dueDate || "" })),
+      chart: { labels: ["قيد الانتظار", "قيد التنفيذ", "مكتملة"], values: [counts.todo, counts.doing, counts.done] } };
+  }
+  if (type === "grades") {
+    const bySubject = {};
+    grades.forEach((g) => {
+      if (!bySubject[g.subject]) bySubject[g.subject] = { sum: 0, count: 0 };
+      bySubject[g.subject].sum += (g.score / (g.maxScore || 100)) * 100;
+      bySubject[g.subject].count += 1;
+    });
+    const subjectRows = Object.entries(bySubject).map(([subject, v]) => ({ subject, average: Math.round(v.sum / v.count), count: v.count }));
+    return { ...base,
+      summary: [card("عدد الدرجات", "Grades", grades.length), card("عدد المواد", "Subjects", subjectRows.length), card("المتوسط العام %", "Overall Average %", grades.length ? Math.round(grades.reduce((a, g) => a + (g.score / (g.maxScore || 100)) * 100, 0) / grades.length) : 0)],
+      columns: [col("student", "الطالب", "Student"), col("subject", "المادة", "Subject"), col("score", "الدرجة", "Score"), col("maxScore", "الدرجة القصوى", "Max Score"), col("term", "الفصل الدراسي", "Term")],
+      rows: grades.map((g) => ({ student: studentNames[g.studentId] || "—", subject: g.subject, score: g.score, maxScore: g.maxScore, term: g.term })),
+      chart: { labels: subjectRows.map((r) => r.subject), values: subjectRows.map((r) => r.average) } };
+  }
+  if (type === "fees") {
+    const rows = classes.map((c) => {
+      const studs = students.filter((s) => s.classId === c._id);
+      const total = sum(studs, "feesTotal"), paid = sum(studs, "feesPaid");
+      return { class: c.name, students: studs.length, total, paid, remaining: total - paid, rate: total ? Math.round(paid / total * 100) : 0 };
+    });
+    const totalFees = sum(students, "feesTotal"), paidFees = sum(students, "feesPaid");
+    return { ...base,
+      summary: [card("إجمالي الرسوم", "Total Fees", totalFees, true), card("المحصّل", "Collected", paidFees, true), card("المتبقي", "Remaining", totalFees - paidFees, true), card("نسبة التحصيل %", "Collection Rate %", totalFees ? Math.round(paidFees / totalFees * 100) : 0)],
+      columns: [col("class", "الفصل", "Class"), col("students", "الطلاب", "Students"), col("total", "إجمالي الرسوم", "Total Fees", true), col("paid", "المحصّل", "Collected", true), col("remaining", "المتبقي", "Remaining", true), col("rate", "نسبة التحصيل %", "Collection Rate %")],
+      rows,
+      chart: { labels: rows.map((r) => r.class), values: rows.map((r) => r.paid), money: true } };
+  }
+  if (type === "students") {
+    const rows = students.map((s) => ({
+      student: s.name, class: classNames[s.classId] || "—", guardian: s.guardian || "", phone: s.phone || "",
+      feesTotal: s.feesTotal || 0, feesPaid: s.feesPaid || 0, remaining: (s.feesTotal || 0) - (s.feesPaid || 0),
+      status: statusAr[s.feesStatus] || s.feesStatus || ""
+    }));
+    const byClass = group(students, (s) => classNames[s.classId], () => 1);
+    return { ...base,
+      summary: [card("عدد الطلاب", "Students", rows.length), card("عدد الفصول", "Classes", classes.length), card("عدد المعلمين", "Teachers", teachers.length)],
+      columns: [col("student", "الطالب", "Student"), col("class", "الفصل", "Class"), col("guardian", "ولي الأمر", "Guardian"), col("phone", "الهاتف", "Phone"), col("feesTotal", "إجمالي الرسوم", "Total Fees", true), col("feesPaid", "المدفوع", "Paid", true), col("remaining", "المتبقي", "Remaining", true), col("status", "حالة السداد", "Payment Status")],
+      rows,
+      chart: { labels: byClass.map((g) => g.key), values: byClass.map((g) => g.value) } };
+  }
+  return null;
+}
+
+app.get("/api/reports/list", requireDb, auth, async (req, res) => {
+  if (req.user.role === "superadmin") return res.json({ reports: [] });
+  res.json({ reports: allowedReports(req.user, req.company) });
+});
+
+app.get("/api/reports/:type", requireDb, auth, async (req, res) => {
+  const type = req.params.type;
+  if (!REPORT_TYPES[type]) return res.status(404).json({ error: "Unknown report type" });
+  if (req.user.role === "superadmin" || !canReport(req.user, type, req.company)) {
+    return res.status(403).json({ error: "Forbidden: report " + type + " is not available for your account" });
+  }
+  const report = await buildReport(req, type);
+  if (req.query.format === "csv") {
+    if (!canCapability(req.user, "reports.export", req.company)) {
+      return res.status(403).json({ error: "Forbidden: missing capability reports.export" });
+    }
+    const escapeCsv = (v) => '"' + String(v === undefined || v === null ? "" : v).replace(/"/g, '""') + '"';
+    const lines = [report.columns.map((c) => escapeCsv(c.labelAr)).join(",")]
+      .concat(report.rows.map((r) => report.columns.map((c) => escapeCsv(r[c.key])).join(",")));
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", "attachment; filename=\"" + type + "-report.csv\"");
+    return res.send("\uFEFF" + lines.join("\n"));
+  }
+  res.json(report);
+});
+
+app.put("/api/settings", requireDb, auth, async (req, res) => {
   const settings = cleanBody("settings", req.body);
   delete settings.id;
+  const canBranding = canCapability(req.user, "settings.branding", req.company);
+  const canCompanySettings = canCapability(req.user, "settings.company", req.company);
+  if (!can(req.user, "settings", "edit", req.company) || (!canBranding && !canCompanySettings)) {
+    return res.status(403).json({ error: "Forbidden: missing settings capability" });
+  }
+  const brandingFields = ["companyName", "logo", "primaryColor"];
+  const companyFields = ["currency", "taxRate", "whatsapp", "theme"];
+  if (!canBranding && brandingFields.some((f) => settings[f] !== undefined)) {
+    return res.status(403).json({ error: "Forbidden: missing capability settings.branding" });
+  }
+  if (!canCompanySettings && companyFields.some((f) => settings[f] !== undefined)) {
+    return res.status(403).json({ error: "Forbidden: missing capability settings.company" });
+  }
   if (settings.logo && String(settings.logo).length > 280000) {
     return res.status(400).json({ error: "Logo image is too large" });
   }
@@ -712,12 +1180,12 @@ app.put("/api/settings", requireDb, auth, requirePermission("settings", "edit"),
   res.json({ settings: await getSettings(req.user.companyId), company: publicCompany(company) });
 });
 
-app.post("/api/admin/reset", requireDb, auth, requireRole(["admin"]), async (req, res) => {
+app.post("/api/admin/reset", requireDb, auth, requireCapability("data.reset"), async (req, res) => {
   await resetCompanyData(req.user.companyId);
   res.json({ ok: true, message: "Company demo data reset" });
 });
 
-app.post("/api/admin/import", requireDb, auth, requireRole(["admin"]), async (req, res) => {
+app.post("/api/admin/import", requireDb, auth, requireCapability("data.import"), async (req, res) => {
   if (!req.body || !Array.isArray(req.body.products) || !req.body.settings) {
     return res.status(400).json({ error: "Invalid backup file" });
   }
@@ -729,6 +1197,15 @@ app.post("/api/admin/import", requireDb, auth, requireRole(["admin"]), async (re
   res.json({ ok: true, message: "Backup imported into your company" });
 });
 
+app.get("/api/admin/export", requireDb, auth, requireCapability("data.export"), async (req, res) => {
+  const data = { settings: await getSettings(req.user.companyId), company: req.company };
+  for (const collection of COLLECTIONS) {
+    const docs = await models[collection].find({ companyId: req.user.companyId }).sort({ createdAt: -1 });
+    data[collection] = docs.map((d) => maskDoc(collection, d, req));
+  }
+  res.json(data);
+});
+
 function collectionGuard(action) {
   return function (req, res, next) {
     const collection = req.params.collection;
@@ -738,11 +1215,23 @@ function collectionGuard(action) {
     if (req.user.role === "superadmin") {
       return res.status(403).json({ error: "Super admin uses platform endpoints" });
     }
-    if (!can(req.user.role, collection, action)) {
-      return res.status(403).json({ error: "Forbidden: role " + req.user.role + " cannot " + action + " " + collection });
-    }
-    if (collection !== "activity" && !(req.company.enabledModules || []).includes(collection)) {
+    if (!(req.company.enabledModules || []).includes(collection)) {
       return res.status(403).json({ error: "Module " + collection + " is not enabled for your company" });
+    }
+    if (!can(req.user, collection, action, req.company)) {
+      return res.status(403).json({ error: "Forbidden: you cannot " + action + " " + collection });
+    }
+    if (collection === "users" && action !== "view" &&
+        !canCapability(req.user, "users.manage", req.company)) {
+      return res.status(403).json({ error: "Forbidden: missing capability users.manage" });
+    }
+    if (collection === "stockMovements" && action !== "view" &&
+        !canCapability(req.user, "inventory.adjust_stock", req.company)) {
+      return res.status(403).json({ error: "Forbidden: missing capability inventory.adjust_stock" });
+    }
+    if (collection === "sales" && action === "delete" &&
+        !canCapability(req.user, "sales.delete_invoice", req.company)) {
+      return res.status(403).json({ error: "Forbidden: missing capability sales.delete_invoice" });
     }
     next();
   };
@@ -751,7 +1240,7 @@ function collectionGuard(action) {
 app.get("/api/:collection", requireDb, auth, collectionGuard("view"), async (req, res) => {
   const collection = req.params.collection;
   const docs = await models[collection].find({ companyId: req.user.companyId }).sort({ createdAt: -1 });
-  let rows = docs.map((d) => d.toJSON());
+  let rows = docs.map((d) => maskDoc(collection, d, req));
   const q = String(req.query.q || "").trim().toLowerCase();
   if (q) rows = rows.filter((r) => JSON.stringify(r).toLowerCase().includes(q));
   const offset = Math.max(0, Number(req.query.offset) || 0);
@@ -763,7 +1252,7 @@ app.get("/api/:collection", requireDb, auth, collectionGuard("view"), async (req
 app.get("/api/:collection/:id", requireDb, auth, collectionGuard("view"), async (req, res) => {
   const doc = await scopedDoc(req.params.collection, req.params.id, req.user.companyId);
   if (!doc) return res.status(404).json({ error: "Not found" });
-  res.json(doc.toJSON());
+  res.json(maskDoc(req.params.collection, doc, req));
 });
 
 app.post("/api/:collection", requireDb, auth, collectionGuard("create"), async (req, res) => {
@@ -777,7 +1266,18 @@ app.post("/api/:collection", requireDb, auth, collectionGuard("create"), async (
   const doc = computeDerived(collection, { ...body, _id: id, companyId: req.user.companyId });
   const refError = await validateReferences(collection, doc, req.user.companyId);
   if (refError) return res.status(400).json({ error: refError });
+  if (collection === "sales" && Number(doc.discount || 0) > 0 &&
+      !canCapability(req.user, "sales.discount", req.company)) {
+    return res.status(403).json({ error: "Forbidden: missing capability sales.discount" });
+  }
+  if (collection === "purchases" && doc.status === "paid" &&
+      !canCapability(req.user, "purchases.approve", req.company)) {
+    return res.status(403).json({ error: "Forbidden: missing capability purchases.approve" });
+  }
   if (collection === "users") {
+    const explicitCustom = Object.prototype.hasOwnProperty.call(req.body || {}, "customPermissions");
+    const guardError = validateUserManagement(req, null, doc, explicitCustom);
+    if (guardError) return res.status(403).json({ error: guardError });
     if (!doc.email || !doc.password) return res.status(400).json({ error: "Email and password are required" });
     if (!COMPANY_ROLES.includes(doc.role)) return res.status(400).json({ error: "Invalid company role" });
     const exists = await models.users.findOne({ email: String(doc.email).toLowerCase() });
@@ -807,7 +1307,7 @@ app.post("/api/:collection", requireDb, auth, collectionGuard("create"), async (
   }
   if (collection === "fees") await adjustStudentFees(created.studentId, created.amount || 0, req.user.companyId);
   if (collection === "stockMovements") await adjustProductStock(created.productId, created.qty || 0, req.user.companyId);
-  res.status(201).json(created.toJSON());
+  res.status(201).json(maskDoc(collection, created, req));
 });
 
 async function updateHandler(req, res) {
@@ -820,10 +1320,26 @@ async function updateHandler(req, res) {
   const merged = computeDerived(collection, { ...old, ...body, _id: old._id, companyId: req.user.companyId });
   const refError = await validateReferences(collection, merged, req.user.companyId);
   if (refError) return res.status(400).json({ error: refError });
+  if (collection === "sales" && Number(merged.discount || 0) > Number(old.discount || 0) &&
+      !canCapability(req.user, "sales.discount", req.company)) {
+    return res.status(403).json({ error: "Forbidden: missing capability sales.discount" });
+  }
+  if (collection === "purchases" && merged.status === "paid" && old.status !== "paid" &&
+      !canCapability(req.user, "purchases.approve", req.company)) {
+    return res.status(403).json({ error: "Forbidden: missing capability purchases.approve" });
+  }
+  if (collection === "students" && Number(merged.feesTotal || 0) < Number(old.feesTotal || 0) &&
+      !canCapability(req.user, "fees.discount", req.company)) {
+    return res.status(403).json({ error: "Forbidden: missing capability fees.discount" });
+  }
   if (collection === "users") {
     if (!COMPANY_ROLES.includes(merged.role)) return res.status(400).json({ error: "Invalid company role" });
-    if (existing._id === req.user.id && merged.role !== old.role) {
-      return res.status(400).json({ error: "You cannot change your own role" });
+    const explicitCustom = Object.prototype.hasOwnProperty.call(req.body || {}, "customPermissions");
+    const guardError = validateUserManagement(req, old, merged, explicitCustom);
+    if (guardError) return res.status(403).json({ error: guardError });
+    if (body.password && existing._id !== req.user.id &&
+        !canCapability(req.user, "users.reset_password", req.company)) {
+      return res.status(403).json({ error: "Forbidden: missing capability users.reset_password" });
     }
     if (merged.email) {
       const dup = await models.users.findOne({ email: String(merged.email).toLowerCase(), _id: { $ne: old._id } });
@@ -841,7 +1357,7 @@ async function updateHandler(req, res) {
   if (collection === "sales" || collection === "purchases") await applyInvoice(collection, existing.toObject(), 1);
   if (collection === "fees") await adjustStudentFees(existing.studentId, existing.amount || 0, req.user.companyId);
   if (collection === "stockMovements") await adjustProductStock(existing.productId, existing.qty || 0, req.user.companyId);
-  res.json(existing.toJSON());
+  res.json(maskDoc(collection, existing, req));
 }
 
 app.put("/api/:collection/:id", requireDb, auth, collectionGuard("edit"), updateHandler);
@@ -853,6 +1369,12 @@ app.delete("/api/:collection/:id", requireDb, auth, collectionGuard("delete"), a
   if (!existing) return res.status(404).json({ error: "Not found" });
   if (collection === "users" && existing._id === req.user.id) {
     return res.status(400).json({ error: "You cannot delete your own account" });
+  }
+  if (collection === "users" && req.user.role === "manager" && ["admin", "superadmin"].includes(existing.role)) {
+    return res.status(403).json({ error: "Manager cannot delete admin or superadmin accounts" });
+  }
+  if (collection === "attendance" && !canCapability(req.user, "attendance.approve", req.company)) {
+    return res.status(403).json({ error: "Forbidden: missing capability attendance.approve" });
   }
   const old = existing.toObject();
   if (collection === "sales" || collection === "purchases") await applyInvoice(collection, old, -1);

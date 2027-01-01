@@ -7,7 +7,7 @@ const FIELDS = {
     subscriptionEndsAt: String, currency: String, phone: String, email: String,
     address: String, createdBy: String
   },
-  users: { companyId: String, name: String, email: String, passwordHash: String, role: String, phone: String, avatar: String, title: String, department: String, resetTokenHash: String, resetTokenExpires: Number },
+  users: { companyId: String, name: String, email: String, passwordHash: String, role: String, customPermissions: mongoose.Schema.Types.Mixed, phone: String, avatar: String, title: String, department: String, resetTokenHash: String, resetTokenExpires: Number },
   categories: { companyId: String, name: String },
   warehouses: { companyId: String, name: String, location: String, manager: String },
   products: { companyId: String, name: String, sku: String, categoryId: String, price: Number, cost: Number, stock: Number, warehouseId: String },

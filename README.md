@@ -1,6 +1,6 @@
 # Multi-Tenant ERP System — Companies, Inventory, HR, School & Accounting
 
-A complete, bilingual (Arabic / English) **multi-tenant SaaS ERP**: many companies subscribe on one platform, and every company gets its own isolated data, users, permissions, branding (name, logo, color), business activity (trade / services / school / all), plan, seat limit, and subscription status. Inventory, sales, purchases, human resources, projects, school management, accounting, and reporting live in one place.
+A complete, bilingual (Arabic / English) **multi-tenant SaaS ERP**: many companies subscribe on one platform, and every company gets its own isolated data, users, permissions, branding (name, logo, color), business activity (23 activity presets: trade, retail, wholesale, services, software, school, training center, clinic, restaurant, cafe, factory, construction, real estate, logistics, agriculture, pharmacy, hotel, gym, salon, law office, accounting office, e-commerce, general), plan, seat limit, and subscription status. Inventory, sales, purchases, human resources, projects, school management, accounting, and reporting live in one place.
 
 No local data: the frontend talks to a real Node.js + Express backend on Vercel, and every record lives in MongoDB Atlas. The browser only keeps the login token, the chosen language, and the theme. An AI layer is planned on top of the same clean API and reporting data.
 
@@ -68,10 +68,12 @@ On first connection to an empty database, the backend auto-seeds the three demo 
 ## Features
 
 ### Multi-Tenant SaaS Platform
-- **Superadmin platform page:** create a company together with its admin account in one step; edit activity, enabled modules, plan (free / basic / pro / enterprise), seat limit, subscription status (trial / active / suspended / expired), expiry date, currency, contact details, logo, and brand color; suspend/activate; delete a company with all its data; platform stats (companies, active/trial/suspended, users per company)
+- **Superadmin platform page:** create a company in a 3-step wizard — (1) company data + required activity picker (23 activity cards), (2) permissions/modules auto-filled from the activity preset and freely toggleable in grouped checkboxes, (3) plan/seats/subscription + admin account; edit activity (preset re-apply is offered, never forced), enabled modules, plan, seat limit, subscription, expiry, currency, contact, logo, and brand color; suspend/activate; delete a company with all its data; platform stats; per-company **Users & Permissions** editor for any account
 - **Tenant isolation:** every record, user, setting, and activity entry carries an indexed `companyId`; the JWT carries `userId + companyId + role` and every query is scoped by the token — a client-sent `companyId` is ignored, and cross-tenant read/edit/delete returns 404/403
-- **Activity-based modules:** trade companies get inventory/sales/purchases, services companies get projects/tasks/service invoices, schools get students/teachers/classes/grades/fees, `all` gets everything; the superadmin can fine-tune `enabledModules` per company
+- **Activity-based modules:** each of the 23 activities presets its modules — trade/retail/pharmacy/restaurant get inventory, suppliers, warehouses and sales; schools/training centers get students, teachers, classes, grades and fees; clinics, factories, construction, logistics, hotels and the rest get their own mix; `general`/`all` gets everything. The superadmin can fine-tune `enabledModules` per company after choosing the activity
 - **Roles & permission matrix:** superadmin, company admin, manager, HR, accountant, sales, warehouse, teacher, employee — view/create/edit/delete per module, enforced server-side on every route and reflected in the sidebar and buttons (full matrix in [docs/API.md](docs/API.md))
+- **Granular per-account permissions:** every account has a role template plus optional `customPermissions` overrides (module × view/create/edit/delete, plus fine-grained capabilities like `reports.export`, `sales.discount`, `sales.delete_invoice`, `purchases.approve`, `inventory.adjust_stock`, `payroll.view_salaries`, `users.manage`, `settings.branding`, `data.import/reset`). Company admin, manager (own company, guardrails below), and superadmin (any company) edit them in a grouped checkbox editor with role-preset, select-all/none per module, and clear-to-role-defaults. Effective permissions are always intersected with the company's enabled modules and enforced on the server
+- **Manager account management:** a manager creates accounts for his own people (e.g. an HR account with its permissions) from the Users page, but cannot create/promote admin or superadmin accounts, cannot edit admin/superadmin accounts, and cannot grant permissions beyond his own effective permissions; company admin can create any company role except superadmin. Seat limits still apply
 - **Company branding:** each company admin edits their own name, logo, primary color, currency, and contact info; the sidebar shows that company's brand
 - **Subscription enforcement:** suspended/expired companies cannot log in (clear Arabic/English message, existing tokens blocked too); seat limits are enforced when creating users
 
@@ -96,10 +98,11 @@ On first connection to an empty database, the backend auto-seeds the three demo 
 - Grades with percentages and term filtering
 - Fee payments with automatic paid / partial / unpaid status per student
 
-### Accounting & Reports
+### Accounting & Reports Center
 - Expenses and revenues with a live profit summary
-- Reports page with date-range filtering: profit summary and margin, sales, top products, purchases, inventory and low stock, attendance and payroll, school fees and grades, expenses by category, revenues by source, and module totals
-- CSV export for every report section and a clean print view
+- **Reports Center, not a data dump:** pick one report from a grouped select (Sales, Inventory, Accounting, Human Resources, School), filter by date range, and only that report renders — summary cards, chart, and table — with **Save / Export CSV** and **Print / PDF** buttons (print view contains only that report, with company name/logo and date)
+- **Each account sees only its own reports:** accountant gets sales/purchases/profit/expenses/revenues/customer & supplier balances; HR gets attendance/payroll/employees/tasks; warehouse gets inventory/low stock/stock movements/warehouse value; sales gets sales/top products/customers; teacher gets grades/fees/students; employee gets own tasks/attendance; admin/manager get all company reports. The server enforces per-report permission (`GET /api/reports/list`, `GET /api/reports/:type`) and custom per-account permissions change report visibility too
+- **Strict UI separation by activity:** sidebar, dashboard KPIs/charts/widgets, search data, reports list, and settings show only modules enabled for the company's activity plus the account's permissions — a trade company has zero school/education items, a school zero inventory/suppliers/warehouses (unless the superadmin explicitly enables them), services zero school. Changing a company's activity in the platform edit wizard asks to confirm and immediately re-presets its modules
 
 ### Accounts, Language & WhatsApp
 - **Arabic / English toggle** in the top bar and on the login screen; the whole UI switches language and direction (RTL ⇄ LTR) and the choice is remembered

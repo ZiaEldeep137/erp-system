@@ -258,3 +258,36 @@ input,select,textarea{font-size:16px;min-height:44px}
 .check-item{display:flex;align-items:center;gap:7px;background:var(--card2);border:1px solid var(--border);border-radius:10px;padding:8px 11px;margin:0;color:var(--text)}
 .check-item input{width:auto}
 input[type=color]{height:44px;padding:4px}
+
+.steps-head{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
+.step-dot{flex:1 1 160px;text-align:center;padding:10px;border:1px solid var(--border);border-radius:11px;background:var(--card2);color:var(--muted);font-weight:700;font-size:13px}
+.step-dot.active{background:linear-gradient(135deg,var(--accent),#0d9488);color:#fff;border-color:transparent}
+.activity-flex{display:flex;flex-wrap:wrap;gap:10px}
+.activity-card{flex:1 1 150px;max-width:220px;display:flex;flex-direction:column;align-items:center;gap:5px;text-align:center;padding:16px 10px;border:1px solid var(--border);border-radius:14px;background:var(--card2);color:var(--text);cursor:pointer;margin:0}
+.activity-card input{width:auto}
+.activity-card.selected{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}
+.activity-icon{font-size:28px}
+.activity-card small{color:var(--muted)}
+.perm-group{margin-bottom:18px}
+.perm-group-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.perm-table{min-width:620px}
+.perm-table td,.perm-table th{text-align:center}
+.perm-table td:first-child,.perm-table th:first-child{text-align:start}
+.perm-table input{width:auto}
+@media(max-width:768px){
+.activity-card{flex:1 1 calc(50% - 10px);max-width:none}
+.step-dot{flex:1 1 100%}
+}
+@media(max-width:480px){
+.activity-card{flex:1 1 calc(50% - 10px);padding:12px 6px}
+}
+
+.report-chart{display:flex;flex-direction:column;gap:9px;margin:16px 0}
+.chart-row{display:flex;align-items:center;gap:10px;min-width:0}
+.chart-label{flex:0 1 180px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:700;font-size:13px}
+.chart-bar-wrap{flex:1 1 auto;min-width:40px;height:16px;background:var(--card2);border:1px solid var(--border);border-radius:999px;overflow:hidden;display:flex}
+.chart-bar{display:block;height:100%;background:linear-gradient(90deg,var(--accent),var(--accent2));border-radius:999px}
+.chart-value{flex:0 0 auto;font-size:13px;color:var(--muted)}
+@media(max-width:480px){
+.chart-label{flex-basis:110px}
+}

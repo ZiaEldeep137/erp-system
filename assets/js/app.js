@@ -5,6 +5,11 @@
   var company = null;
   var companies = [];
   var permissions = {};
+  var capabilities = {};
+  var allowedReports = [];
+  var reportData = null;
+  var reportLoading = false;
+  var catalog = { activities: {}, moduleGroups: {}, capabilities: {}, rolePermissions: {}, capabilityDefaults: {} };
   var ROLE_LABELS = { superadmin: "مالك المنصة", admin: "مدير الشركة", manager: "مدير", hr: "موارد بشرية", accountant: "محاسب", sales: "مندوب مبيعات", warehouse: "أمين مخزن", teacher: "معلم", employee: "موظف" };
   function roleLabel(role) { return ROLE_LABELS[role] || role; }
   var booting = true;
@@ -183,7 +188,38 @@
     "نظام ERP متعدد الشركات: كل شركة ببياناتها وصلاحياتها وبراندها": "Multi-company ERP: every company has its own data, permissions and branding",
     "بيانات الشركة والبراند": "Company Data & Branding", "النشاط والباقة والاشتراك يديرها مالك المنصة": "Activity, plan and subscription are managed by the platform owner",
     "تم إيقاف اشتراك شركتك مؤقتاً، تواصل مع إدارة المنصة": "Your company subscription is suspended, contact the platform admin",
-    "انتهى اشتراك شركتك، تواصل مع إدارة المنصة للتجديد": "Your company subscription has expired, contact the platform admin to renew"
+    "انتهى اشتراك شركتك، تواصل مع إدارة المنصة للتجديد": "Your company subscription has expired, contact the platform admin to renew",
+    "تجارة عامة": "General Trade", "تجارة تجزئة / محل": "Retail / Shop", "تجارة جملة وتوزيع": "Wholesale & Distribution",
+    "برمجيات وتقنية": "Software & IT", "مركز تدريب / أكاديمية": "Training Center", "عيادة / مركز طبي": "Clinic / Medical Center",
+    "مطعم": "Restaurant", "كافيه": "Cafe", "مصنع / تصنيع": "Factory / Manufacturing", "مقاولات وإنشاءات": "Construction",
+    "عقارات": "Real Estate", "لوجستيات وشحن": "Logistics & Shipping", "زراعة": "Agriculture", "صيدلية": "Pharmacy",
+    "فندق / ضيافة": "Hotel / Hospitality", "جيم / نادي رياضي": "Gym / Sports Club", "صالون تجميل": "Beauty Salon",
+    "مكتب محاماة": "Law Office", "مكتب محاسبة": "Accounting Office", "تجارة إلكترونية": "E-commerce",
+    "نشاط عام / كل الموديولات": "General / All Modules",
+    "اختر نشاط الشركة أولاً": "Choose the company activity first", "بيانات الشركة والنشاط": "Company Data & Activity",
+    "الصلاحيات والموديولات": "Permissions & Modules", "الباقة وحساب المدير": "Plan & Admin Account",
+    "التالي": "Next", "السابق": "Back", "تطبيق صلاحيات النشاط": "Apply activity preset",
+    "تم تعبئة الموديولات حسب النشاط، عدّلها بحرية": "Modules were filled from the activity preset, adjust freely",
+    "تغيير النشاط لا يغير الموديولات تلقائياً، اضغط تطبيق صلاحيات النشاط لو عايز": "Changing activity does not change modules automatically; click Apply activity preset if you want",
+    "اختر النشاط *": "Choose activity *", "لازم تختار نشاط الشركة": "You must choose the company activity",
+    "المخزون": "Inventory", "المبيعات والعملاء": "Sales & Customers", "المشتريات والموردون": "Purchases & Suppliers",
+    "التعليم والمدرسة": "Education & School", "التقارير والأنشطة": "Reports & Activity", "الإدارة والنظام": "Admin & System",
+    "تحديد الكل": "Select all", "إلغاء الكل": "Select none", "صلاحيات الحساب": "Account Permissions",
+    "المستخدمون والصلاحيات": "Users & Permissions", "🔐 الصلاحيات": "🔐 Permissions",
+    "عرض": "View", "إنشاء": "Create", "تعديل": "Edit", "حذف": "Delete",
+    "صلاحيات إضافية دقيقة": "Fine-grained capabilities", "استخدام صلاحيات الدور الافتراضية": "Use role default permissions",
+    "تم حفظ الصلاحيات بنجاح ✅": "Permissions saved successfully ✅",
+    "المدير لا يستطيع إنشاء أو ترقية حساب مدير شركة": "A manager cannot create or promote a company admin",
+    "لا تستطيع منح صلاحيات أكبر من صلاحياتك": "You cannot grant permissions beyond your own",
+    "صلاحيات مخصصة": "Custom permissions", "صلاحيات الدور": "Role permissions",
+    "مركز التقارير": "Reports Center", "اختر التقرير": "Choose a report",
+    "كل حساب يشوف التقارير اللي تخصه بس حسب صلاحياته": "Each account sees only its own reports, based on its permissions",
+    "💾 حفظ / تصدير CSV": "💾 Save / Export CSV", "🖨️ طباعة / PDF": "🖨️ Print / PDF",
+    "جاري تحميل التقرير...": "Loading report...", "لا توجد تقارير متاحة لحسابك": "No reports available for your account",
+    "تاريخ التقرير": "Report date", "رسوم محصلة": "Collected Fees", "مهام مفتوحة": "Open Tasks",
+    "تغيير النشاط هيعيد تعيين الموديولات حسب النشاط الجديد. متأكد؟": "Changing the activity will reset modules to the new activity preset. Are you sure?",
+    "الموديول": "Module", "غير مفعلة": "not enabled",
+
   };
   var I18N_KEYS = Object.keys(I18N).sort(function (a, b) { return b.length - a.length; });
   function t(text) {
@@ -252,6 +288,9 @@
     company = data.company || null;
     companies = Array.isArray(data.companies) ? data.companies : (company ? [company] : []);
     permissions = data.permissions || {};
+    capabilities = data.capabilities || (data.effectivePermissions && data.effectivePermissions.capabilities) || {};
+    allowedReports = data.allowedReports || [];
+    if (data.catalog) catalog = data.catalog;
     if (data.user && session) session.user = data.user;
     applyBrand();
   }
@@ -311,7 +350,16 @@
       warehouse: ["أمين مخزن", "b-muted"], trial: ["تجريبي", "b-warn"], suspended: ["موقوف", "b-danger"],
       expired: ["منتهي", "b-danger"], trade: ["تجارة", "b-info"], services: ["خدمات", "b-violet"],
       school: ["مدرسة", "b-warn"], all: ["كل الأنشطة", "b-ok"], free: ["مجانية", "b-muted"],
-      basic: ["أساسية", "b-info"], pro: ["احترافية", "b-violet"], enterprise: ["مؤسسات", "b-ok"]
+      basic: ["أساسية", "b-info"], pro: ["احترافية", "b-violet"], enterprise: ["مؤسسات", "b-ok"],
+      retail: ["تجارة تجزئة / محل", "b-info"], wholesale: ["تجارة جملة وتوزيع", "b-info"],
+      software: ["برمجيات وتقنية", "b-violet"], training_center: ["مركز تدريب / أكاديمية", "b-warn"],
+      clinic: ["عيادة / مركز طبي", "b-ok"], restaurant: ["مطعم", "b-warn"], cafe: ["كافيه", "b-warn"],
+      factory: ["مصنع / تصنيع", "b-muted"], construction: ["مقاولات وإنشاءات", "b-warn"],
+      real_estate: ["عقارات", "b-info"], logistics: ["لوجستيات وشحن", "b-info"],
+      agriculture: ["زراعة", "b-ok"], pharmacy: ["صيدلية", "b-ok"], hotel: ["فندق / ضيافة", "b-violet"],
+      gym: ["جيم / نادي رياضي", "b-ok"], salon: ["صالون تجميل", "b-violet"],
+      law_office: ["مكتب محاماة", "b-muted"], accounting_office: ["مكتب محاسبة", "b-info"],
+      ecommerce: ["تجارة إلكترونية", "b-violet"], general: ["نشاط عام / كل الموديولات", "b-ok"]
     };
     var m = map[v] || [v, "b-muted"];
     return badge(m[0], m[1]);
@@ -322,11 +370,17 @@
     var actions = permissions[page] || [];
     if (actions.indexOf(action || "view") < 0) return false;
     if (u.role === "superadmin") return page === "platform" || page === "dashboard";
-    if (page === "dashboard" || page === "activity") return true;
     var enabled = (company && company.enabledModules) || [];
     return enabled.indexOf(page) >= 0;
   }
-  function canAccess(page) { return canAction(page, "view"); }
+  function canCap(cap) { return !!capabilities[cap]; }
+  function canAccess(page) {
+    if (page === "reports") {
+      var u = currentUser();
+      return !!u && u.role !== "superadmin" && allowedReports.length > 0;
+    }
+    return canAction(page, "view");
+  }
   function canDelete(page) { return canAction(page, "delete"); }
   var NAV = [
     ["الرئيسية", [["dashboard", "🏠", "لوحة التحكم"]]],
@@ -695,7 +749,7 @@
       columns: [
         ["المستخدم", function (r) { return "<b>" + esc(r.name) + "</b>"; }],
         ["البريد", function (r) { return esc(r.email); }],
-        ["الدور", function (r) { return statusBadge(r.role); }],
+        ["الدور", function (r) { return statusBadge(r.role) + (r.customPermissions ? " " + badge("صلاحيات مخصصة", "b-violet") : ""); }],
         ["الهاتف", function (r) { return esc(r.phone || "—"); }]
       ]
     }
@@ -831,6 +885,9 @@
       session = { user: data.user };
       company = data.company || null;
       permissions = data.permissions || {};
+      capabilities = data.capabilities || {};
+      allowedReports = data.allowedReports || [];
+      if (data.catalog) catalog = data.catalog;
       return reloadDb();
     }).then(function () {
       state.page = session.user.role === "superadmin" ? "platform" : "dashboard";
@@ -947,6 +1004,9 @@
     company = null;
     companies = [];
     permissions = {};
+    capabilities = {};
+    allowedReports = [];
+    reportData = null;
     document.documentElement.style.removeProperty("--brand");
     state.profileOpen = false;
     window.ERP_API.setToken("");
@@ -1144,6 +1204,8 @@
     if (canAccess("students")) kpis.push(kpiCard("🎓", db.students.length, "الطلاب"));
     if (canAccess("teachers")) kpis.push(kpiCard("👩‍🏫", db.teachers.length, "المعلمون"));
     if (canAccess("projects")) kpis.push(kpiCard("🗂️", db.projects.length, "المشاريع"));
+    if (canAccess("fees")) kpis.push(kpiCard("💳", money(t.fees), "رسوم محصلة"));
+    if (canAccess("tasks")) kpis.push(kpiCard("✅", db.tasks.filter(function (x) { return x.status !== "done"; }).length, "مهام مفتوحة"));
     if (canAccess("expenses") || canAccess("revenues")) kpis.push(kpiCard("💰", money(t.net), "صافي الربح"));
     var html = '<div class="kpis">' + kpis.join("") + "</div>";
     if (canAccess("sales")) {
@@ -1162,10 +1224,12 @@
           badge("المتبقي " + p.stock, "b-danger") + "</div>";
       }).join("") + "</div>" : emptyHtml("المخزون بحالة جيدة")) + "</div>";
     html += "</div>";
-    html += '<div class="card"><h3>🕘 آخر الأنشطة</h3><div class="list-simple">' +
-      db.activity.slice(0, 8).map(function (a) {
-        return '<div class="list-item"><span>' + esc(a.text) + "<small>" + esc(a.user) + '</small></span><span class="muted">' + esc(a.date) + "</span></div>";
-      }).join("") + "</div></div>";
+    if (canAccess("activity")) {
+      html += '<div class="card"><h3>🕘 آخر الأنشطة</h3><div class="list-simple">' +
+        db.activity.slice(0, 8).map(function (a) {
+          return '<div class="list-item"><span>' + esc(a.text) + "<small>" + esc(a.user) + '</small></span><span class="muted">' + esc(a.date) + "</span></div>";
+        }).join("") + "</div></div>";
+    }
     return html;
   }
   function bindDashboard() {}
@@ -1317,8 +1381,12 @@
         rows.map(function (r) {
           return "<tr>" + cfg.columns.map(function (c) { return "<td>" + c[1](r) + "</td>"; }).join("") +
             '<td><div class="actions">' + (["customers", "suppliers", "employees", "students", "teachers"].indexOf(key) >= 0 ? waBtnHtml(r.phone, r.name) : "") +
-            (canAction(key, "edit") ? '<button class="btn btn-sm" data-edit="' + r.id + '">✏️ تعديل</button>' : "") +
-            (canDelete(key) ? '<button class="btn btn-sm btn-danger" data-del="' + r.id + '">🗑️ حذف</button>' : "") +
+            (key === "users" && canCap("users.manage") && !(currentUser().role === "manager" && (r.role === "admin" || r.role === "superadmin")) && r.id !== currentUser().id
+              ? '<button class="btn btn-sm btn-accent" data-permissions="' + r.id + '">🔐 الصلاحيات</button>' : "") +
+            (canAction(key, "edit") && !(key === "users" && currentUser().role === "manager" && (r.role === "admin" || r.role === "superadmin"))
+              ? '<button class="btn btn-sm" data-edit="' + r.id + '">✏️ تعديل</button>' : "") +
+            (canDelete(key) && !(key === "users" && currentUser().role === "manager" && (r.role === "admin" || r.role === "superadmin"))
+              ? '<button class="btn btn-sm btn-danger" data-del="' + r.id + '">🗑️ حذف</button>' : "") +
             "</div></td></tr>";
         }).join("") + "</tbody></table></div>";
       html += '<p class="muted mt">عدد السجلات: ' + rows.length + "</p>";
@@ -1350,6 +1418,9 @@
     });
     document.querySelectorAll("[data-del]").forEach(function (b) {
       b.addEventListener("click", function () { confirmDelete(key, Store.byId(key, b.dataset.del)); });
+    });
+    document.querySelectorAll("[data-permissions]").forEach(function (b) {
+      b.addEventListener("click", function () { openPermissionsEditor(Store.byId("users", b.dataset.permissions), company); });
     });
   }
   function fieldHtml(f, row) {
@@ -1389,6 +1460,12 @@
   }
   function openForm(key, row) {
     var cfg = MODULES[key];
+    if (key === "users" && currentUser() && currentUser().role === "manager") {
+      cfg = Object.assign({}, cfg, { fields: cfg.fields.map(function (f) {
+        if (f.k !== "role") return f;
+        return Object.assign({}, f, { options: f.options.filter(function (o) { return o[0] !== "admin"; }) });
+      }) });
+    }
     var isNew = !row;
     openModal(modalHead((isNew ? "إضافة " : "تعديل ") + cfg.singular) +
       '<div class="err" id="form-err"></div><form id="entity-form"><div class="form-flex">' +
@@ -1499,7 +1576,7 @@
             "</td><td>" + r.items.length + "</td><td><b>" + money(r.total) + "</b></td><td>" + statusBadge(r.status) +
             '</td><td><div class="actions"><button class="btn btn-sm" data-view="' + r.id + '">👁️ عرض</button>' +
             (canAction(kind, "edit") ? '<button class="btn btn-sm" data-edit="' + r.id + '">✏️ تعديل</button>' : "") +
-            (canDelete(kind) ? '<button class="btn btn-sm btn-danger" data-del="' + r.id + '">🗑️ حذف</button>' : "") +
+            (canDelete(kind) && (kind !== "sales" || canCap("sales.delete_invoice")) ? '<button class="btn btn-sm btn-danger" data-del="' + r.id + '">🗑️ حذف</button>' : "") +
             "</div></td></tr>";
         }).join("") + "</tbody></table></div>";
     }
@@ -1562,7 +1639,7 @@
       items.map(function (i) { return itemRowHtml(kind, i); }).join("") + "</div>" +
       '<button type="button" class="btn btn-sm" id="add-item">➕ إضافة صنف</button>' +
       '<div class="form-flex" style="margin-top:16px">' +
-      '<div class="field"><label>الخصم</label><input type="number" name="discount" min="0" step="any" value="' + (inv ? inv.discount : 0) + '"></div>' +
+      '<div class="field"><label>الخصم</label><input type="number" name="discount" min="0" step="any" value="' + (inv ? inv.discount : 0) + '"' + (kind === "sales" && !canCap("sales.discount") ? " disabled" : "") + '></div>' +
       '<div class="field"><label>الضريبة %</label><input type="number" name="taxRate" min="0" step="any" value="' + (inv ? inv.taxRate : (isSales ? db.settings.taxRate : 0)) + '"></div>' +
       '</div><div class="totals-box" style="margin-top:16px" id="inv-totals"></div>' +
       '<div class="modal-foot"><button type="submit" class="btn btn-primary">💾 حفظ الفاتورة</button>' +
@@ -1679,10 +1756,11 @@
       '<div class="t-row"><span>الخصم</span><span>- ' + money(inv.discount) + "</span></div>" +
       '<div class="t-row"><span>الضريبة (' + inv.taxRate + '%)</span><span>' + money(inv.tax) + "</span></div>" +
       '<div class="t-row grand"><span>الإجمالي</span><span>' + money(inv.total) + "</span></div></div>" +
-      '<div class="modal-foot no-print"><button class="btn btn-primary" id="print-inv">🖨️ طباعة الفاتورة</button>' +
+      '<div class="modal-foot no-print">' + (canCap("reports.print") ? '<button class="btn btn-primary" id="print-inv">🖨️ طباعة الفاتورة</button>' : "") +
       '<button class="btn" data-close>إغلاق</button></div>', true);
     document.querySelectorAll("[data-close]").forEach(function (b) { b.addEventListener("click", closeModal); });
-    document.getElementById("print-inv").addEventListener("click", function () { window.print(); });
+    var printInv = document.getElementById("print-inv");
+    if (printInv) printInv.addEventListener("click", function () { window.print(); });
   }
   function downloadFile(filename, content, type) {
     var blob = new Blob([content], { type: type });
@@ -1722,10 +1800,6 @@
     return Object.keys(map).map(function (k) { return { key: k, value: map[k] }; })
       .sort(function (a, b) { return b.value - a.value; });
   }
-  function reportSection(title, csvKey, inner) {
-    return '<div style="margin-bottom:26px"><h3>' + title +
-      ' <button class="btn btn-sm no-print" data-report-csv="' + csvKey + '">⬇️ تصدير CSV</button></h3>' + inner + "</div>";
-  }
   function simpleTable(headers, rows) {
     if (!rows.length) return emptyHtml("لا توجد بيانات في الفترة المحددة");
     return '<div class="table-wrap"><table><thead><tr>' +
@@ -1736,255 +1810,136 @@
   }
   function reportsHtml() {
     var r = reportRange();
-    var sales = filtered("sales"), purchases = filtered("purchases");
-    var expenses = filtered("expenses"), revenues = filtered("revenues");
-    var fees = filtered("fees"), attendance = filtered("attendance");
-    var salesTotal = sum(sales, function (s) { return s.total; });
-    var purchTotal = sum(purchases, function (s) { return s.total; });
-    var expTotal = sum(expenses, function (s) { return s.amount; });
-    var revTotal = sum(revenues, function (s) { return s.amount; });
-    var feesTotal = sum(fees, function (s) { return s.amount; });
-    var income = salesTotal + revTotal + feesTotal;
-    var outgo = purchTotal + expTotal;
-    var net = income - outgo;
-    var margin = income ? Math.round(net / income * 100) : 0;
-    var low = db.products.filter(function (p) { return p.stock <= 5; });
-    var html = '<div class="card no-print"><h3>📑 فلترة التقارير بالفترة</h3><div class="toolbar" style="margin-bottom:0">' +
+    if (!allowedReports.length) {
+      return '<div class="card">' + emptyHtml("لا توجد تقارير متاحة لحسابك") + "</div>";
+    }
+    if (!state.reportType || !allowedReports.some(function (x) { return x.type === state.reportType; })) {
+      state.reportType = allowedReports[0].type;
+    }
+    var categories = (catalog.reportCategories || {});
+    var grouped = {};
+    allowedReports.forEach(function (report) {
+      if (!grouped[report.category]) grouped[report.category] = [];
+      grouped[report.category].push(report);
+    });
+    var options = Object.keys(grouped).map(function (category) {
+      var label = categories[category] ? (lang === "en" ? categories[category].labelEn : categories[category].labelAr) : category;
+      return '<optgroup label="' + esc(label) + '">' + grouped[category].map(function (report) {
+        return '<option value="' + report.type + '"' + (state.reportType === report.type ? " selected" : "") + ">" +
+          report.icon + " " + esc(lang === "en" ? report.labelEn : report.labelAr) + "</option>";
+      }).join("") + "</optgroup>";
+    }).join("");
+    var html = '<div class="card no-print"><h3>📑 مركز التقارير</h3>' +
+      '<p class="muted">كل حساب يشوف التقارير اللي تخصه بس حسب صلاحياته</p>' +
+      '<div class="toolbar" style="margin-bottom:0">' +
+      '<div class="field grow" style="margin-bottom:0"><label>اختر التقرير</label>' +
+      '<select id="report-type">' + options + "</select></div>" +
       '<div class="field" style="margin-bottom:0"><label>من تاريخ</label><input type="date" id="rep-from" value="' + esc(r.from) + '"></div>' +
       '<div class="field" style="margin-bottom:0"><label>إلى تاريخ</label><input type="date" id="rep-to" value="' + esc(r.to) + '"></div>' +
       '<button class="btn btn-primary btn-auto" id="rep-apply">تطبيق الفلتر</button>' +
-      '<button class="btn btn-auto" id="rep-clear">عرض الكل</button>' +
-      '<button class="btn btn-accent btn-auto" id="rep-print">🖨️ طباعة التقرير</button></div>' +
-      '<p class="muted mt">' + (r.from || r.to ? "الفترة: " + (r.from || "البداية") + " ← " + (r.to || "اليوم") : "يتم عرض كل البيانات بدون فلترة تاريخ") + "</p></div>";
-    html += '<div class="card print-area"><h3>📑 تقرير ' + esc(db.settings.companyName) + "</h3>";
-    html += reportSection("💰 ملخص الأرباح", "profit",
-      '<div class="kpis">' +
-      kpiCard("🧾", money(salesTotal), "المبيعات") +
-      kpiCard("🛒", money(purchTotal), "المشتريات") +
-      kpiCard("📈", money(revTotal + feesTotal), "إيرادات ورسوم مدرسية") +
-      kpiCard("📉", money(expTotal), "المصروفات") +
-      kpiCard("💰", money(net), "صافي الربح (هامش " + margin + "%)") + "</div>");
-    html += reportSection("🧾 تقرير المبيعات", "sales",
-      '<p class="muted" style="margin-bottom:12px">عدد الفواتير: ' + sales.length +
-      " • المدفوع: " + money(sum(sales.filter(function (s) { return s.status === "paid"; }), function (s) { return s.total; })) +
-      " • المعلق: " + money(sum(sales.filter(function (s) { return s.status === "pending"; }), function (s) { return s.total; })) + "</p>" +
-      simpleTable(["الرقم", "العميل", "التاريخ", "الإجمالي", "الحالة"], sales.map(function (s) {
-        return ["<b>" + esc(s.number) + "</b>", esc(nameOf("customers", s.customerId)), esc(s.date), money(s.total), statusBadge(s.status)];
-      })));
-    var topProducts = {};
-    sales.forEach(function (s) {
-      s.items.forEach(function (i) {
-        if (!topProducts[i.productId]) topProducts[i.productId] = { name: i.name, qty: 0, revenue: 0 };
-        topProducts[i.productId].qty += i.qty;
-        topProducts[i.productId].revenue += i.qty * i.price;
-      });
-    });
-    var topList = Object.keys(topProducts).map(function (k) { return topProducts[k]; })
-      .sort(function (a, b) { return b.revenue - a.revenue; }).slice(0, 8);
-    html += reportSection("🏆 أفضل المنتجات مبيعاً", "top-products",
-      simpleTable(["المنتج", "الكمية المباعة", "الإيراد"], topList.map(function (p) {
-        return ["<b>" + esc(p.name) + "</b>", p.qty, money(p.revenue)];
-      })));
-    html += reportSection("🛒 تقرير المشتريات", "purchases",
-      '<p class="muted" style="margin-bottom:12px">عدد الفواتير: ' + purchases.length +
-      " • المدفوع: " + money(sum(purchases.filter(function (s) { return s.status === "paid"; }), function (s) { return s.total; })) +
-      " • المعلق: " + money(sum(purchases.filter(function (s) { return s.status === "pending"; }), function (s) { return s.total; })) + "</p>" +
-      simpleTable(["الرقم", "المورد", "التاريخ", "الإجمالي", "الحالة"], purchases.map(function (s) {
-        return ["<b>" + esc(s.number) + "</b>", esc(nameOf("suppliers", s.supplierId)), esc(s.date), money(s.total), statusBadge(s.status)];
-      })));
-    html += reportSection("📦 تقرير المخزون والمنخفض", "inventory",
-      '<p class="muted" style="margin-bottom:12px">قيمة المخزون بسعر التكلفة: <b>' + money(Store.totals().inventoryValue) +
-      "</b> • منتجات منخفضة (5 أو أقل): <b>" + low.length + "</b></p>" +
-      simpleTable(["المنتج", "SKU", "المخزون", "قيمة المخزون", "الحالة"], db.products.map(function (p) {
-        return ["<b>" + esc(p.name) + "</b>", esc(p.sku), p.stock, money(p.stock * p.cost),
-          p.stock <= 5 ? badge("منخفض — يحتاج طلب", "b-danger") : badge("متوفر", "b-ok")];
-      })));
-    var present = attendance.filter(function (a) { return a.status === "present"; }).length;
-    var absent = attendance.filter(function (a) { return a.status === "absent"; }).length;
-    var late = attendance.filter(function (a) { return a.status === "late"; }).length;
-    var attTotal = attendance.length || 1;
-    var payrollByMonth = groupSum(db.payroll, function (p) { return p.month; }, function (p) { return p.net; });
-    html += reportSection("🕐 ملخص الحضور والرواتب", "hr",
-      '<div class="kpis">' +
-      kpiCard("✅", present + " (" + Math.round(present / attTotal * 100) + "%)", "حضور") +
-      kpiCard("⏰", late + " (" + Math.round(late / attTotal * 100) + "%)", "تأخير") +
-      kpiCard("❌", absent + " (" + Math.round(absent / attTotal * 100) + "%)", "غياب") +
-      kpiCard("💵", money(Store.totals().payrollNet), "إجمالي صافي الرواتب") + "</div>" +
-      '<div class="mt">' + simpleTable(["الشهر", "إجمالي صافي الرواتب", "عدد الموظفين"], payrollByMonth.map(function (m) {
-        return [esc(m.key), money(m.value), db.payroll.filter(function (p) { return p.month === m.key; }).length];
-      })) + "</div>");
-    var feesByClass = db.classes.map(function (c) {
-      var studs = db.students.filter(function (s) { return s.classId === c.id; });
-      return {
-        name: c.name, count: studs.length,
-        total: sum(studs, function (s) { return s.feesTotal; }),
-        paid: sum(studs, function (s) { return s.feesPaid; })
-      };
-    });
-    var gradeBySubject = {};
-    db.grades.forEach(function (g) {
-      if (!gradeBySubject[g.subject]) gradeBySubject[g.subject] = { sum: 0, count: 0 };
-      gradeBySubject[g.subject].sum += g.score / g.maxScore * 100;
-      gradeBySubject[g.subject].count += 1;
-    });
-    var studentAvg = db.students.map(function (s) {
-      var gs = db.grades.filter(function (g) { return g.studentId === s.id; });
-      return { name: s.name, avg: gs.length ? Math.round(sum(gs, function (g) { return g.score / g.maxScore * 100; }) / gs.length) : 0 };
-    }).sort(function (a, b) { return b.avg - a.avg; }).slice(0, 5);
-    html += reportSection("🎓 ملخص رسوم ودرجات المدرسة", "school",
-      simpleTable(["الفصل", "الطلاب", "إجمالي الرسوم", "المحصّل", "المتبقي", "نسبة التحصيل"], feesByClass.map(function (c) {
-        var pct = c.total ? Math.round(c.paid / c.total * 100) : 0;
-        return ["<b>" + esc(c.name) + "</b>", c.count, money(c.total), money(c.paid), money(c.total - c.paid),
-          '<div class="progress"><i style="width:' + pct + '%"></i></div> ' + pct + "%"];
-      })) +
-      '<div class="row-flex mt"><div style="flex:1 1 300px"><h4 style="margin-bottom:10px">متوسط الدرجات حسب المادة</h4>' +
-      simpleTable(["المادة", "المتوسط"], Object.keys(gradeBySubject).map(function (sub) {
-        return [esc(sub), Math.round(gradeBySubject[sub].sum / gradeBySubject[sub].count) + "%"];
-      })) + '</div><div style="flex:1 1 300px"><h4 style="margin-bottom:10px">أوائل الطلاب</h4>' +
-      simpleTable(["الطالب", "المتوسط"], studentAvg.map(function (s) {
-        return ["<b>" + esc(s.name) + "</b>", badge(s.avg + "%", "b-ok")];
-      })) + "</div></div>");
-    html += reportSection("📉 المصروفات حسب التصنيف", "expenses",
-      simpleTable(["التصنيف", "الإجمالي"], groupSum(expenses, function (e) { return e.category; }, function (e) { return e.amount; })
-        .map(function (g) { return [esc(g.key), money(g.value)]; })));
-    html += reportSection("📈 الإيرادات حسب المصدر", "revenues",
-      simpleTable(["المصدر", "الإجمالي"], groupSum(revenues, function (e) { return e.source; }, function (e) { return e.amount; })
-        .map(function (g) { return [esc(g.key), money(g.value)]; })));
-    var counts = [
-      ["المنتجات", db.products.length], ["العملاء", db.customers.length], ["الموردون", db.suppliers.length],
-      ["فواتير البيع", db.sales.length], ["فواتير الشراء", db.purchases.length], ["الموظفون", db.employees.length],
-      ["الطلاب", db.students.length], ["المعلمون", db.teachers.length], ["المهام", db.tasks.length],
-      ["المشاريع", db.projects.length]
-    ];
-    html += reportSection("🗂️ إجماليات الوحدات وتصدير البيانات", "modules",
-      '<div class="kpis">' + counts.map(function (c) { return kpiCard("📌", c[1], c[0]); }).join("") + "</div>" +
-      '<div class="toolbar no-print" style="margin-top:16px;margin-bottom:0">' +
-      '<button class="btn" data-export="products">⬇️ منتجات CSV</button>' +
-      '<button class="btn" data-export="customers">⬇️ عملاء CSV</button>' +
-      '<button class="btn" data-export="invoices">⬇️ فواتير بيع CSV</button>' +
-      '<button class="btn" data-export="employees">⬇️ موظفون CSV</button>' +
-      '<button class="btn" data-export="students">⬇️ طلاب CSV</button></div>');
-    return html + "</div>";
-  }
-  function reportCsv(key) {
-    var sales = filtered("sales"), purchases = filtered("purchases");
-    var expenses = filtered("expenses"), revenues = filtered("revenues");
-    if (key === "profit") {
-      var st = sum(sales, function (s) { return s.total; });
-      var pt = sum(purchases, function (s) { return s.total; });
-      var et = sum(expenses, function (s) { return s.amount; });
-      var rt = sum(revenues, function (s) { return s.amount; });
-      var ft = sum(filtered("fees"), function (s) { return s.amount; });
-      exportCsv("profit-summary", [["البند", "القيمة"], ["المبيعات", st], ["المشتريات", pt],
-        ["إيرادات", rt], ["رسوم مدرسية محصلة", ft], ["مصروفات", et], ["صافي الربح", st + rt + ft - pt - et]]);
-    } else if (key === "sales") {
-      exportCsv("sales-report", [["الرقم", "العميل", "التاريخ", "المجموع الفرعي", "الخصم", "الضريبة", "الإجمالي", "الحالة"]]
-        .concat(sales.map(function (s) {
-          return [s.number, nameOf("customers", s.customerId), s.date, s.subtotal, s.discount, s.tax, s.total, s.status];
-        })));
-    } else if (key === "purchases") {
-      exportCsv("purchases-report", [["الرقم", "المورد", "التاريخ", "الإجمالي", "الحالة"]]
-        .concat(purchases.map(function (s) {
-          return [s.number, nameOf("suppliers", s.supplierId), s.date, s.total, s.status];
-        })));
-    } else if (key === "inventory") {
-      exportCsv("inventory-report", [["المنتج", "SKU", "التصنيف", "المخزن", "المخزون", "التكلفة", "سعر البيع", "قيمة المخزون", "الحالة"]]
-        .concat(db.products.map(function (p) {
-          return [p.name, p.sku, nameOf("categories", p.categoryId), nameOf("warehouses", p.warehouseId),
-            p.stock, p.cost, p.price, p.stock * p.cost, p.stock <= 5 ? "منخفض" : "متوفر"];
-        })));
-    } else if (key === "top-products") {
-      var map = {};
-      sales.forEach(function (s) {
-        s.items.forEach(function (i) {
-          if (!map[i.productId]) map[i.productId] = [i.name, 0, 0];
-          map[i.productId][1] += i.qty;
-          map[i.productId][2] += i.qty * i.price;
-        });
-      });
-      exportCsv("top-products", [["المنتج", "الكمية", "الإيراد"]]
-        .concat(Object.keys(map).map(function (k) { return map[k]; }).sort(function (a, b) { return b[2] - a[2]; })));
-    } else if (key === "hr") {
-      exportCsv("attendance-payroll", [["النوع", "الاسم/الشهر", "التاريخ", "الحالة/الصافي"]]
-        .concat(filtered("attendance").map(function (a) {
-          return ["حضور", nameOf("employees", a.employeeId), a.date, a.status];
-        }))
-        .concat(db.payroll.map(function (p) {
-          return ["راتب", nameOf("employees", p.employeeId), p.month, p.net];
-        })));
-    } else if (key === "school") {
-      exportCsv("school-report", [["الطالب", "الفصل", "ولي الأمر", "الهاتف", "الرسوم", "المدفوع", "المتبقي", "الحالة"]]
-        .concat(db.students.map(function (s) {
-          return [s.name, nameOf("classes", s.classId), s.guardian, s.phone, s.feesTotal, s.feesPaid, s.feesTotal - s.feesPaid, s.feesStatus];
-        }))
-        .concat([[], ["الطالب", "المادة", "الدرجة", "القصوى", "الفصل الدراسي"]])
-        .concat(db.grades.map(function (g) {
-          return [nameOf("students", g.studentId), g.subject, g.score, g.maxScore, g.term];
-        })));
-    } else if (key === "expenses") {
-      exportCsv("expenses-report", [["البيان", "التصنيف", "المبلغ", "التاريخ"]]
-        .concat(expenses.map(function (e) { return [e.title, e.category, e.amount, e.date]; })));
-    } else if (key === "revenues") {
-      exportCsv("revenues-report", [["البيان", "المصدر", "المبلغ", "التاريخ"]]
-        .concat(revenues.map(function (e) { return [e.title, e.source, e.amount, e.date]; })));
-    } else if (key === "modules") {
-      exportCsv("modules-summary", [["الوحدة", "العدد"],
-        ["المنتجات", db.products.length], ["العملاء", db.customers.length], ["الموردون", db.suppliers.length],
-        ["فواتير البيع", db.sales.length], ["فواتير الشراء", db.purchases.length], ["الموظفون", db.employees.length],
-        ["الطلاب", db.students.length], ["المعلمون", db.teachers.length]]);
+      '<button class="btn btn-auto" id="rep-clear">عرض الكل</button></div></div>';
+    html += '<div class="card print-area" id="report-result">';
+    if (reportLoading || !reportData || reportData.type !== state.reportType) {
+      html += '<p class="muted">جاري تحميل التقرير...</p>';
+    } else {
+      var logo = (company && company.logo) || db.settings.logo;
+      html += '<div class="invoice-head"><div>' +
+        (logo ? '<span class="company-logo company-logo-lg"><img src="' + logo + '" alt=""></span> ' : "") +
+        "<h2>" + esc(db.settings.companyName) + "</h2><p class=\"muted\">" +
+        esc(lang === "en" ? reportData.titleEn : reportData.titleAr) + "</p></div>" +
+        '<div><p>تاريخ التقرير: <b>' + esc(today()) + "</b></p>" +
+        '<p class="muted">' + (r.from || r.to ? esc((r.from || "البداية") + " ← " + (r.to || "اليوم")) : "") + "</p></div></div>";
+      html += '<div class="kpis">' + (reportData.summary || []).map(function (cardItem) {
+        var value = cardItem.value === null || cardItem.value === undefined ? "—"
+          : (cardItem.money ? money(cardItem.value) : num(cardItem.value));
+        return kpiCard("📌", value, lang === "en" ? cardItem.labelEn : cardItem.labelAr);
+      }).join("") + "</div>";
+      if (reportData.chart && reportData.chart.values && reportData.chart.values.length) {
+        var max = Math.max.apply(null, reportData.chart.values.map(function (v) { return Math.abs(v); }).concat([1]));
+        html += '<div class="report-chart">' + reportData.chart.labels.map(function (label, i) {
+          var value = reportData.chart.values[i];
+          var pct = Math.max(2, Math.round(Math.abs(value) / max * 100));
+          return '<div class="chart-row"><span class="chart-label">' + esc(label) + '</span>' +
+            '<span class="chart-bar-wrap"><i class="chart-bar" style="width:' + pct + '%"></i></span>' +
+            '<span class="chart-value">' + (reportData.chart.money ? money(value) : num(value)) + "</span></div>";
+        }).join("") + "</div>";
+      }
+      if (!reportData.rows || !reportData.rows.length) {
+        html += emptyHtml("لا توجد بيانات في الفترة المحددة");
+      } else {
+        html += '<div class="table-wrap"><table><thead><tr>' +
+          reportData.columns.map(function (c) { return "<th>" + esc(lang === "en" ? c.labelEn : c.labelAr) + "</th>"; }).join("") +
+          "</tr></thead><tbody>" + reportData.rows.map(function (row) {
+            return "<tr>" + reportData.columns.map(function (c) {
+              var value = row[c.key];
+              if (value === null || value === undefined || value === "") return "<td>—</td>";
+              return "<td>" + (c.money ? money(value) : esc(value)) + "</td>";
+            }).join("") + "</tr>";
+          }).join("") + "</tbody></table></div>";
+        html += '<p class="muted mt">عدد السجلات: ' + reportData.rows.length + "</p>";
+      }
     }
+    html += '<div class="toolbar no-print" style="margin-top:16px;margin-bottom:0">' +
+      (canCap("reports.export") ? '<button class="btn btn-primary btn-auto" id="rep-export">💾 حفظ / تصدير CSV</button>' : "") +
+      (canCap("reports.print") ? '<button class="btn btn-accent btn-auto" id="rep-print">🖨️ طباعة / PDF</button>' : "") +
+      "</div></div>";
+    return html;
+  }
+  function loadReport() {
+    if (!state.reportType || reportLoading) return;
+    reportLoading = true;
+    var type = state.reportType;
+    window.ERP_API.report(type, state.reportFrom || "", state.reportTo || "").then(function (data) {
+      reportData = data;
+      reportLoading = false;
+      if (state.page === "reports" && state.reportType === type) refreshContent();
+    }).catch(function (err) {
+      reportLoading = false;
+      reportData = null;
+      toast(err.message, true);
+      if (state.page === "reports") refreshContent();
+    });
   }
   function bindReports() {
-    document.getElementById("rep-apply").addEventListener("click", function () {
+    if (!reportData || reportData.type !== state.reportType) loadReport();
+    var select = document.getElementById("report-type");
+    if (select) select.addEventListener("change", function () {
+      state.reportType = select.value;
+      reportData = null;
+      refreshContent();
+    });
+    var apply = document.getElementById("rep-apply");
+    if (apply) apply.addEventListener("click", function () {
       state.reportFrom = document.getElementById("rep-from").value;
       state.reportTo = document.getElementById("rep-to").value;
       if (state.reportFrom && state.reportTo && state.reportFrom > state.reportTo) {
         toast("تاريخ البداية يجب أن يكون قبل تاريخ النهاية", true);
         return;
       }
+      reportData = null;
       refreshContent();
       toast("تم تطبيق فلتر الفترة");
     });
-    document.getElementById("rep-clear").addEventListener("click", function () {
+    var clear = document.getElementById("rep-clear");
+    if (clear) clear.addEventListener("click", function () {
       state.reportFrom = ""; state.reportTo = "";
+      reportData = null;
       refreshContent();
     });
-    document.getElementById("rep-print").addEventListener("click", function () {
+    var exportBtn = document.getElementById("rep-export");
+    if (exportBtn) exportBtn.addEventListener("click", function () {
+      if (!reportData) return;
+      var rows = [reportData.columns.map(function (c) { return lang === "en" ? c.labelEn : c.labelAr; })]
+        .concat(reportData.rows.map(function (row) {
+          return reportData.columns.map(function (c) { return row[c.key] === null || row[c.key] === undefined ? "" : row[c.key]; });
+        }));
+      exportCsv(reportData.type + "-report", rows);
+    });
+    var repPrint = document.getElementById("rep-print");
+    if (repPrint) repPrint.addEventListener("click", function () {
       document.body.classList.add("print-report");
       window.print();
       setTimeout(function () { document.body.classList.remove("print-report"); }, 600);
-    });
-    document.querySelectorAll("[data-report-csv]").forEach(function (b) {
-      b.addEventListener("click", function () { reportCsv(b.dataset.reportCsv); });
-    });
-    document.querySelectorAll("[data-export]").forEach(function (b) {
-      b.addEventListener("click", function () {
-        var kind = b.dataset.export;
-        if (kind === "products") {
-          exportCsv("products", [["المنتج", "SKU", "التصنيف", "سعر البيع", "التكلفة", "المخزون", "المخزن"]]
-            .concat(db.products.map(function (p) {
-              return [p.name, p.sku, nameOf("categories", p.categoryId), p.price, p.cost, p.stock, nameOf("warehouses", p.warehouseId)];
-            })));
-        } else if (kind === "customers") {
-          exportCsv("customers", [["الاسم", "الشركة", "الهاتف", "البريد", "المدينة"]]
-            .concat(db.customers.map(function (c) { return [c.name, c.company, c.phone, c.email, c.city]; })));
-        } else if (kind === "invoices") {
-          exportCsv("sales-invoices", [["الرقم", "العميل", "التاريخ", "الإجمالي", "الحالة"]]
-            .concat(filtered("sales").map(function (s) {
-              return [s.number, nameOf("customers", s.customerId), s.date, s.total, s.status];
-            })));
-        } else if (kind === "employees") {
-          exportCsv("employees", [["الاسم", "القسم", "المسمى", "الراتب", "تاريخ التعيين", "الحالة", "الهاتف", "البريد"]]
-            .concat(db.employees.map(function (e) {
-              return [e.name, nameOf("departments", e.departmentId), e.position, e.salary, e.hireDate, e.status, e.phone, e.email];
-            })));
-        } else if (kind === "students") {
-          exportCsv("students", [["الاسم", "الفصل", "ولي الأمر", "الهاتف", "الرسوم", "المدفوع", "الحالة"]]
-            .concat(db.students.map(function (s) {
-              return [s.name, nameOf("classes", s.classId), s.guardian, s.phone, s.feesTotal, s.feesPaid, s.feesStatus];
-            })));
-        }
-      });
     });
   }
 
@@ -1996,6 +1951,225 @@
     classes: "الفصول", grades: "الدرجات", fees: "مدفوعات الرسوم", expenses: "المصروفات",
     revenues: "الإيرادات", reports: "التقارير", users: "المستخدمون", settings: "الإعدادات", activity: "الأنشطة"
   };
+  var MODULE_GROUP_LABELS = {
+    overview: "التقارير والأنشطة", inventory: "المخزون", sales: "المبيعات والعملاء",
+    purchases: "المشتريات والموردون", hr: "الموارد البشرية", school: "التعليم والمدرسة",
+    accounting: "المحاسبة", reports: "التقارير", admin: "الإدارة والنظام"
+  };
+  function groupedModuleChecks(enabled, name) {
+    var groups = catalog.moduleGroups || {};
+    return Object.keys(groups).map(function (group) {
+      var checks = groups[group].map(function (m) {
+        return '<label class="check-item"><input type="checkbox" name="' + name + '" value="' + m + '"' +
+          (enabled.indexOf(m) >= 0 ? " checked" : "") + "> " + (MODULE_LABELS[m] || m) + "</label>";
+      }).join("");
+      return '<div class="perm-group"><div class="perm-group-head"><b>' + (MODULE_GROUP_LABELS[group] || group) + "</b>" +
+        '<span><button type="button" class="btn btn-sm" data-group-all="' + group + '">تحديد الكل</button> ' +
+        '<button type="button" class="btn btn-sm" data-group-none="' + group + '">إلغاء الكل</button></span></div>' +
+        '<div class="check-flex" data-group-modules="' + group + '">' + checks + "</div></div>";
+    }).join("");
+  }
+  function bindGroupChecks(root) {
+    root.querySelectorAll("[data-group-all]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        root.querySelectorAll('[data-group-modules="' + b.dataset.groupAll + '"] input[type="checkbox"]').forEach(function (i) { i.checked = true; });
+      });
+    });
+    root.querySelectorAll("[data-group-none]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        root.querySelectorAll('[data-group-modules="' + b.dataset.groupNone + '"] input[type="checkbox"]').forEach(function (i) { i.checked = false; });
+      });
+    });
+  }
+  function targetEffective(user, role, targetCompany) {
+    var custom = user.customPermissions || {};
+    var customModules = custom.modules || {};
+    var customCaps = custom.capabilities || {};
+    var enabled = (targetCompany && targetCompany.enabledModules) || [];
+    var modules = {};
+    Object.keys(MODULE_LABELS).forEach(function (m) {
+      var base = ((catalog.rolePermissions || {})[role] || {})[m] || [];
+      modules[m] = ["view", "create", "edit", "delete"].filter(function (action) {
+        var override = customModules[m] ? customModules[m][action] : undefined;
+        var allowed = typeof override === "boolean" ? override : base.indexOf(action) >= 0;
+        return allowed && enabled.indexOf(m) >= 0;
+      });
+    });
+    var caps = {};
+    Object.keys(catalog.capabilities || {}).forEach(function (cap) {
+      if (cap === "platform.companies") return;
+      var override = customCaps[cap];
+      caps[cap] = typeof override === "boolean" ? override
+        : (((catalog.capabilityDefaults || {})[role] || []).indexOf(cap) >= 0);
+    });
+    var reports = {};
+    Object.keys(catalog.reportTypes || {}).forEach(function (type) {
+      var def = catalog.reportTypes[type];
+      var customReports = custom.reports || {};
+      if (enabled.indexOf(def.primaryModule) < 0) { reports[type] = false; return; }
+      if (typeof customReports[type] === "boolean") { reports[type] = customReports[type]; return; }
+      var moduleOk = Object.keys(def.requires.modules || {}).every(function (m) {
+        return modules[m] && modules[m].indexOf(def.requires.modules[m]) >= 0;
+      });
+      var capOk = (def.requires.capabilities || []).every(function (cap) { return caps[cap]; });
+      reports[type] = moduleOk && capOk;
+    });
+    return { modules: modules, capabilities: caps, reports: reports };
+  }
+  function openPermissionsEditor(user, targetCompany) {
+    if (!user) return;
+    var actor = currentUser();
+    var isManager = actor && actor.role === "manager";
+    var enabled = (targetCompany && targetCompany.enabledModules) || [];
+    var roleOptions = ["admin", "manager", "hr", "accountant", "sales", "warehouse", "teacher", "employee"]
+      .filter(function (r) { return !(isManager && r === "admin"); });
+    function editorHtml(role) {
+      var eff = targetEffective(user, role, targetCompany);
+      var groups = catalog.moduleGroups || {};
+      var moduleRows = Object.keys(groups).map(function (group) {
+        var rows = groups[group].map(function (m) {
+          var moduleEnabled = enabled.indexOf(m) >= 0;
+          var cells = ["view", "create", "edit", "delete"].map(function (action) {
+            var actorHas = !isManager || ((permissions[m] || []).indexOf(action) >= 0);
+            var checked = eff.modules[m].indexOf(action) >= 0 && actorHas;
+            return '<td><input type="checkbox" data-perm-module="' + m + '" data-perm-action="' + action + '"' +
+              (checked ? " checked" : "") + (!moduleEnabled || !actorHas ? " disabled" : "") + "></td>";
+          }).join("");
+          return "<tr><td><b>" + (MODULE_LABELS[m] || m) + "</b>" + (moduleEnabled ? "" : ' <span class="muted">(غير مفعلة)</span>') +
+            "</td>" + cells +
+            '<td><button type="button" class="btn btn-sm" data-perm-all="' + m + '">تحديد الكل</button> ' +
+            '<button type="button" class="btn btn-sm" data-perm-none="' + m + '">إلغاء الكل</button></td></tr>';
+        }).join("");
+        return '<div class="perm-group"><div class="perm-group-head"><b>' + (MODULE_GROUP_LABELS[group] || group) + "</b></div>" +
+          '<div class="table-wrap"><table class="perm-table"><thead><tr><th>الموديول</th><th>عرض</th><th>إنشاء</th><th>تعديل</th><th>حذف</th><th>إجراءات</th></tr></thead><tbody>' +
+          rows + "</tbody></table></div></div>";
+      }).join("");
+      var capChecks = Object.keys(catalog.capabilities || {}).filter(function (cap) {
+        return cap !== "platform.companies";
+      }).map(function (cap) {
+        var meta = catalog.capabilities[cap];
+        var capModuleEnabled = enabled.indexOf(meta.module) >= 0;
+        var actorHas = !isManager || !!capabilities[cap];
+        var checked = eff.capabilities[cap] && actorHas && capModuleEnabled;
+        return '<label class="check-item"><input type="checkbox" data-cap="' + cap + '"' +
+          (checked ? " checked" : "") + (!capModuleEnabled || !actorHas ? " disabled" : "") + "> " +
+          (lang === "en" ? meta.labelEn : meta.labelAr) + ' <small class="muted">' + cap + "</small></label>";
+      }).join("");
+      var reportChecks = Object.keys(catalog.reportTypes || {}).map(function (type) {
+        var def = catalog.reportTypes[type];
+        var reportEnabled = enabled.indexOf(def.primaryModule) >= 0;
+        var actorHas = !isManager || allowedReports.some(function (r) { return r.type === type; });
+        var checked = eff.reports[type] && actorHas && reportEnabled;
+        return '<label class="check-item"><input type="checkbox" data-report-perm="' + type + '"' +
+          (checked ? " checked" : "") + (!reportEnabled || !actorHas ? " disabled" : "") + "> " +
+          def.icon + " " + (lang === "en" ? def.labelEn : def.labelAr) + "</label>";
+      }).join("");
+      return moduleRows +
+        '<div class="perm-group"><div class="perm-group-head"><b>مركز التقارير</b></div>' +
+        '<div class="check-flex">' + reportChecks + "</div></div>" +
+        '<div class="perm-group"><div class="perm-group-head"><b>صلاحيات إضافية دقيقة</b></div>' +
+        '<div class="check-flex">' + capChecks + "</div></div>";
+    }
+    openModal(modalHead("🔐 صلاحيات الحساب — " + esc(user.name)) +
+      '<div class="err" id="form-err"></div>' +
+      '<p class="muted">' + esc(user.email) + " • " + esc(targetCompany ? targetCompany.name : "") + "</p>" +
+      (isManager ? '<p class="muted">لا تستطيع منح صلاحيات أكبر من صلاحياتك، ولا إنشاء أو ترقية حساب مدير شركة.</p>' : "") +
+      '<div class="form-flex"><div class="field"><label>الدور</label><select id="perm-role">' +
+      roleOptions.map(function (r) {
+        return '<option value="' + r + '"' + (user.role === r ? " selected" : "") + ">" + roleLabel(r) + "</option>";
+      }).join("") + "</select></div>" +
+      '<div class="field"><label>صلاحيات الدور</label><button type="button" class="btn" id="perm-preset">استخدام صلاحيات الدور الافتراضية</button></div></div>' +
+      '<div id="perm-editor-body">' + editorHtml(user.role) + "</div>" +
+      '<div class="modal-foot"><button type="button" class="btn btn-primary" id="perm-save">💾 حفظ</button>' +
+      '<button type="button" class="btn" data-close>إلغاء</button></div>', true);
+    document.querySelectorAll("[data-close]").forEach(function (b) { b.addEventListener("click", closeModal); });
+    function bindEditorBody() {
+      document.querySelectorAll("[data-perm-all]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          document.querySelectorAll('[data-perm-module="' + b.dataset.permAll + '"]:not(:disabled)').forEach(function (i) { i.checked = true; });
+        });
+      });
+      document.querySelectorAll("[data-perm-none]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          document.querySelectorAll('[data-perm-module="' + b.dataset.permNone + '"]').forEach(function (i) { i.checked = false; });
+        });
+      });
+    }
+    bindEditorBody();
+    document.getElementById("perm-preset").addEventListener("click", function () {
+      var role = document.getElementById("perm-role").value;
+      var savedCustom = user.customPermissions;
+      user.customPermissions = null;
+      document.getElementById("perm-editor-body").innerHTML = trHtml(editorHtml(role));
+      user.customPermissions = savedCustom;
+      bindEditorBody();
+    });
+    document.getElementById("perm-save").addEventListener("click", function () {
+      var role = document.getElementById("perm-role").value;
+      var baseModules = (catalog.rolePermissions || {})[role] || {};
+      var baseCaps = (catalog.capabilityDefaults || {})[role] || [];
+      var customModules = {};
+      document.querySelectorAll("[data-perm-module]").forEach(function (input) {
+        var m = input.dataset.permModule;
+        var action = input.dataset.permAction;
+        var baseAllowed = (baseModules[m] || []).indexOf(action) >= 0 && enabled.indexOf(m) >= 0;
+        if (input.checked !== baseAllowed && !input.disabled) {
+          customModules[m] = customModules[m] || {};
+          customModules[m][action] = input.checked;
+        }
+      });
+      var customCaps = {};
+      document.querySelectorAll("[data-cap]").forEach(function (input) {
+        var cap = input.dataset.cap;
+        var baseAllowed = baseCaps.indexOf(cap) >= 0 && enabled.indexOf(catalog.capabilities[cap].module) >= 0;
+        if (input.checked !== baseAllowed && !input.disabled) customCaps[cap] = input.checked;
+      });
+      var savedCustom = user.customPermissions;
+      user.customPermissions = null;
+      var baseReports = targetEffective(user, role, targetCompany).reports;
+      user.customPermissions = savedCustom;
+      var customReports = {};
+      document.querySelectorAll("[data-report-perm]").forEach(function (input) {
+        var type = input.dataset.reportPerm;
+        if (input.checked !== !!baseReports[type] && !input.disabled) customReports[type] = input.checked;
+      });
+      var hasCustom = Object.keys(customModules).length || Object.keys(customCaps).length || Object.keys(customReports).length;
+      var payload = { role: role, customPermissions: hasCustom ? { modules: customModules, capabilities: customCaps, reports: customReports } : null };
+      var promise = actor.role === "superadmin"
+        ? window.ERP_API.platformUpdateUserPermissions(targetCompany.id, user.id, payload)
+        : window.ERP_API.updateUserPermissions(user.id, payload);
+      promise.then(function () {
+        return reloadDb();
+      }).then(function () {
+        closeModal();
+        refreshContent();
+        toast("تم حفظ الصلاحيات بنجاح ✅");
+      }).catch(function (err) {
+        var box = document.getElementById("form-err");
+        if (box) { box.textContent = err.message; box.classList.add("show"); }
+        toast(err.message, true);
+      });
+    });
+  }
+  function openCompanyUsers(c) {
+    window.ERP_API.platformCompanyUsers(c.id).then(function (data) {
+      var rows = (data.users || []).map(function (u) {
+        return "<tr><td><b>" + esc(u.name) + "</b></td><td>" + esc(u.email) + "</td><td>" + statusBadge(u.role) +
+          (u.customPermissions ? " " + badge("صلاحيات مخصصة", "b-violet") : "") + "</td>" +
+          '<td><button class="btn btn-sm btn-accent" data-company-user-permissions="' + u.id + '">🔐 الصلاحيات</button></td></tr>';
+      }).join("");
+      openModal(modalHead("🔐 المستخدمون والصلاحيات — " + esc(c.name)) +
+        '<div class="table-wrap"><table><thead><tr><th>المستخدم</th><th>البريد</th><th>الدور</th><th>إجراءات</th></tr></thead><tbody>' +
+        rows + '</tbody></table></div><div class="modal-foot"><button type="button" class="btn" data-close>إغلاق</button></div>', true);
+      document.querySelectorAll("[data-close]").forEach(function (b) { b.addEventListener("click", closeModal); });
+      document.querySelectorAll("[data-company-user-permissions]").forEach(function (b) {
+        b.addEventListener("click", function () {
+          var target = data.users.find(function (u) { return u.id === b.dataset.companyUserPermissions; });
+          openPermissionsEditor(target, data.company || c);
+        });
+      });
+    }).catch(function (err) { toast(err.message, true); });
+  }
   function platformHtml() {
     var rows = companies.filter(function (c) { return rowMatches(c, state.search); });
     var html = '<div class="kpis">' +
@@ -2021,7 +2195,8 @@
             "<td>" + statusBadge(c.subscriptionStatus) + "</td>" +
             "<td>" + ((c.stats && c.stats.users) || 0) + " / " + (c.seatLimit || 0) + "</td>" +
             "<td>" + esc(c.subscriptionEndsAt || "—") + "</td>" +
-            '<td><div class="actions"><button class="btn btn-sm" data-company-edit="' + c.id + '">✏️ تعديل</button>' +
+            '<td><div class="actions"><button class="btn btn-sm btn-accent" data-company-users="' + c.id + '">🔐 المستخدمون والصلاحيات</button>' +
+            '<button class="btn btn-sm" data-company-edit="' + c.id + '">✏️ تعديل</button>' +
             (c.subscriptionStatus === "suspended"
               ? '<button class="btn btn-sm btn-accent" data-company-activate="' + c.id + '">تفعيل</button>'
               : '<button class="btn btn-sm btn-danger" data-company-suspend="' + c.id + '">إيقاف</button>') +
@@ -2043,6 +2218,11 @@
     });
     var add = document.getElementById("company-add");
     if (add) add.addEventListener("click", function () { openCompanyForm(null); });
+    document.querySelectorAll("[data-company-users]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        openCompanyUsers(companies.find(function (c) { return c.id === b.dataset.companyUsers; }));
+      });
+    });
     document.querySelectorAll("[data-company-edit]").forEach(function (b) {
       b.addEventListener("click", function () {
         openCompanyForm(companies.find(function (c) { return c.id === b.dataset.companyEdit; }));
@@ -2087,20 +2267,36 @@
   }
   function openCompanyForm(c) {
     var isNew = !c;
-    var enabled = c && c.enabledModules ? c.enabledModules : [];
-    var moduleChecks = Object.keys(MODULE_LABELS).map(function (m) {
-      return '<label class="check-item"><input type="checkbox" name="enabledModules" value="' + m + '"' +
-        (!isNew && enabled.indexOf(m) >= 0 ? " checked" : "") + "> " + MODULE_LABELS[m] + "</label>";
-    }).join("");
+    var enabled = c && c.enabledModules ? c.enabledModules.slice() : [];
+    var selectedActivity = c ? c.activity : "";
     var logoData = c && c.logo ? c.logo : "";
+    var activities = catalog.activities || {};
+    var activityCards = Object.keys(activities).filter(function (key) { return key !== "all"; }).map(function (key) {
+      var a = activities[key];
+      return '<label class="activity-card' + (selectedActivity === key ? " selected" : "") + '" data-activity-card="' + key + '">' +
+        '<input type="radio" name="activity" value="' + key + '"' + (selectedActivity === key ? " checked" : "") + ">" +
+        '<span class="activity-icon">' + a.icon + "</span><b>" + (lang === "en" ? a.labelEn : a.labelAr) + "</b>" +
+        '<small>' + a.modules.length + " موديول</small></label>";
+    }).join("");
     openModal(modalHead(isNew ? "إضافة شركة" : "تعديل شركة") +
-      '<div class="err" id="form-err"></div><form id="company-form"><div class="form-flex">' +
+      '<div class="err" id="form-err"></div>' +
+      '<div class="steps-head">' +
+      '<span class="step-dot active" data-step-dot="1">1. بيانات الشركة والنشاط</span>' +
+      '<span class="step-dot" data-step-dot="2">2. الصلاحيات والموديولات</span>' +
+      '<span class="step-dot" data-step-dot="3">3. الباقة وحساب المدير</span></div>' +
+      '<form id="company-form">' +
+      '<div data-step="1"><div class="form-flex">' +
       '<div class="field"><label>اسم الشركة *</label><input name="name" required value="' + esc(c ? c.name : "") + '"></div>' +
       '<div class="field"><label>رابط الشركة (slug)</label><input name="slug" value="' + esc(c ? c.slug || "" : "") + '" placeholder="my-company"></div>' +
-      '<div class="field"><label>النشاط</label><select name="activity">' +
-      [["trade", "تجارة"], ["services", "خدمات"], ["school", "مدرسة"], ["all", "كل الأنشطة"]].map(function (o) {
-        return '<option value="' + o[0] + '"' + (c && c.activity === o[0] ? " selected" : "") + ">" + o[1] + "</option>";
-      }).join("") + "</select></div>" +
+      '<div class="field full"><label>اختر النشاط *</label><p class="muted">اختر نشاط الشركة أولاً</p>' +
+      '<div class="activity-flex">' + activityCards + "</div></div>" +
+      "</div></div>" +
+      '<div data-step="2" hidden><p class="muted" id="activity-preset-note">' +
+      (isNew ? "تم تعبئة الموديولات حسب النشاط، عدّلها بحرية" : "تغيير النشاط لا يغير الموديولات تلقائياً، اضغط تطبيق صلاحيات النشاط لو عايز") + "</p>" +
+      '<button type="button" class="btn btn-sm" id="apply-activity-preset">تطبيق صلاحيات النشاط</button>' +
+      '<div class="field full"><label>الموديولات المفعلة</label><div id="company-modules">' +
+      groupedModuleChecks(enabled, "enabledModules") + "</div></div></div>" +
+      '<div data-step="3" hidden><div class="form-flex">' +
       '<div class="field"><label>الباقة</label><select name="plan">' +
       [["free", "مجانية"], ["basic", "أساسية"], ["pro", "احترافية"], ["enterprise", "مؤسسات"]].map(function (o) {
         return '<option value="' + o[0] + '"' + (c && c.plan === o[0] ? " selected" : "") + ">" + o[1] + "</option>";
@@ -2120,15 +2316,83 @@
       (logoData ? '<span class="company-logo company-logo-lg"><img src="' + logoData + '" alt=""></span>' : '<span class="company-logo company-logo-lg">ERP</span>') +
       '</span><div><label class="btn btn-sm" style="margin:0">اختيار شعار<input type="file" id="company-logo" accept="image/*" hidden></label> ' +
       '<button type="button" class="btn btn-sm btn-danger" id="company-logo-remove">إزالة الشعار</button></div></div></div>' +
-      '<div class="field full"><label>الموديولات المفعلة</label><div class="check-flex">' + moduleChecks + "</div></div>" +
       (isNew
         ? '<div class="field"><label>اسم مدير الشركة</label><input name="adminName" required></div>' +
           '<div class="field"><label>بريد مدير الشركة *</label><input type="email" name="adminEmail" required></div>' +
           '<div class="field"><label>كلمة مرور مدير الشركة *</label><input type="password" name="adminPassword" required></div>'
         : "") +
-      '</div><div class="modal-foot"><button type="submit" class="btn btn-primary">💾 حفظ</button>' +
+      "</div></div>" +
+      '<div class="modal-foot"><button type="button" class="btn" id="company-back" hidden>السابق</button>' +
+      '<button type="button" class="btn btn-primary" id="company-next">التالي</button>' +
+      '<button type="submit" class="btn btn-primary" id="company-save" hidden>💾 حفظ</button>' +
       '<button type="button" class="btn" data-close>إلغاء</button></div></form>', true);
     document.querySelectorAll("[data-close]").forEach(function (b) { b.addEventListener("click", closeModal); });
+    var step = 1;
+    function showStep(next) {
+      step = next;
+      document.querySelectorAll("[data-step]").forEach(function (el) {
+        el.hidden = Number(el.dataset.step) !== step;
+      });
+      document.querySelectorAll("[data-step-dot]").forEach(function (el) {
+        el.classList.toggle("active", Number(el.dataset.stepDot) === step);
+      });
+      document.getElementById("company-back").hidden = step === 1;
+      document.getElementById("company-next").hidden = step === 3;
+      document.getElementById("company-save").hidden = step !== 3;
+    }
+    function currentActivity() {
+      var checked = document.querySelector('[name="activity"]:checked');
+      return checked ? checked.value : "";
+    }
+    function applyPreset() {
+      var activity = currentActivity();
+      if (!activity || !activities[activity]) return;
+      enabled = activities[activity].modules.slice();
+      document.getElementById("company-modules").innerHTML = trHtml(groupedModuleChecks(enabled, "enabledModules"));
+      bindGroupChecks(document.getElementById("company-modules"));
+    }
+    bindGroupChecks(document.getElementById("company-modules"));
+    document.querySelectorAll('[name="activity"]').forEach(function (input) {
+      input.addEventListener("change", function () {
+        document.querySelectorAll("[data-activity-card]").forEach(function (card) {
+          card.classList.toggle("selected", card.dataset.activityCard === input.value);
+        });
+        if (isNew) applyPreset();
+        else if (input.value !== selectedActivity) {
+          if (window.confirm(t("تغيير النشاط هيعيد تعيين الموديولات حسب النشاط الجديد. متأكد؟"))) {
+            selectedActivity = input.value;
+            applyPreset();
+          } else {
+            document.querySelectorAll('[name="activity"]').forEach(function (radio) {
+              radio.checked = radio.value === selectedActivity;
+            });
+            document.querySelectorAll("[data-activity-card]").forEach(function (card) {
+              card.classList.toggle("selected", card.dataset.activityCard === selectedActivity);
+            });
+          }
+        }
+      });
+    });
+    document.getElementById("apply-activity-preset").addEventListener("click", applyPreset);
+    document.getElementById("company-next").addEventListener("click", function () {
+      var form = document.getElementById("company-form");
+      var errBox = document.getElementById("form-err");
+      if (step === 1 && !form.querySelector('[name="name"]').value.trim()) {
+        errBox.textContent = t("الحقل «اسم الشركة» مطلوب");
+        errBox.classList.add("show");
+        return;
+      }
+      if (step === 1 && !currentActivity()) {
+        errBox.textContent = t("لازم تختار نشاط الشركة");
+        errBox.classList.add("show");
+        return;
+      }
+      errBox.classList.remove("show");
+      showStep(Math.min(3, step + 1));
+    });
+    document.getElementById("company-back").addEventListener("click", function () {
+      showStep(Math.max(1, step - 1));
+    });
     var logoInput = document.getElementById("company-logo");
     logoInput.addEventListener("change", function () {
       var file = logoInput.files[0];
@@ -2157,17 +2421,24 @@
     document.getElementById("company-form").addEventListener("submit", function (e) {
       e.preventDefault();
       var form = e.target;
+      if (!currentActivity()) {
+        showStep(1);
+        var errBox = document.getElementById("form-err");
+        errBox.textContent = t("لازم تختار نشاط الشركة");
+        errBox.classList.add("show");
+        return;
+      }
       var checked = Array.prototype.slice.call(form.querySelectorAll('[name="enabledModules"]:checked'))
         .map(function (input) { return input.value; });
       var payload = {
-        name: form.name.value.trim(), slug: form.slug.value.trim(), activity: form.activity.value,
+        name: form.querySelector('[name="name"]').value.trim(), slug: form.slug.value.trim(), activity: currentActivity(),
+        enabledModules: checked,
         plan: form.plan.value, seatLimit: Number(form.seatLimit.value) || 10,
         subscriptionStatus: form.subscriptionStatus.value, subscriptionEndsAt: form.subscriptionEndsAt.value,
         currency: form.currency.value.trim() || "EGP", primaryColor: form.primaryColor.value,
         email: form.email.value.trim(), phone: form.phone.value.trim(), address: form.address.value.trim(),
         logo: logoData
       };
-      if (checked.length) payload.enabledModules = checked;
       if (isNew) {
         payload.adminName = form.adminName.value.trim();
         payload.adminEmail = form.adminEmail.value.trim();
@@ -2186,6 +2457,7 @@
         toast(err.message, true);
       });
     });
+    showStep(1);
   }
   function settingsHtml() {
     var s = db.settings;
@@ -2213,11 +2485,11 @@
       '<div class="card"><h3>🗄️ البيانات والنسخ الاحتياطي</h3>' +
       '<div class="list-simple">' +
       '<div class="list-item"><span><b>تصدير نسخة احتياطية JSON</b><small>كل بيانات النظام في ملف واحد</small></span>' +
-      '<button class="btn btn-sm" id="export-json">⬇️ تصدير</button></div>' +
+      (canCap("data.export") ? '<button class="btn btn-sm" id="export-json">⬇️ تصدير</button>' : "") + "</div>" +
       '<div class="list-item"><span><b>استيراد نسخة احتياطية</b><small>استبدال البيانات الحالية بملف JSON</small></span>' +
-      '<label class="btn btn-sm" style="margin:0">⬆️ استيراد<input type="file" id="import-json" accept=".json,application/json" hidden></label></div>' +
+      (canCap("data.import") ? '<label class="btn btn-sm" style="margin:0">⬆️ استيراد<input type="file" id="import-json" accept=".json,application/json" hidden></label>' : "") + "</div>" +
       '<div class="list-item"><span><b>إعادة تعيين البيانات التجريبية</b><small>حذف كل التعديلات والعودة للبيانات الافتراضية</small></span>' +
-      '<button class="btn btn-sm btn-danger" id="reset-data">🔄 إعادة تعيين</button></div>' +
+      (canCap("data.reset") ? '<button class="btn btn-sm btn-danger" id="reset-data">🔄 إعادة تعيين</button>' : "") + "</div>" +
       "</div></div></div>";
   }
   function bindSettings() {
@@ -2265,7 +2537,8 @@
         toast("تم حفظ الإعدادات ✅");
       }).catch(function (e) { toast(e.message, true); });
     });
-    document.getElementById("export-json").addEventListener("click", function () {
+    var exportJson = document.getElementById("export-json");
+    if (exportJson) exportJson.addEventListener("click", function () {
       var backup = JSON.parse(JSON.stringify(db));
       backup.users = (backup.users || []).map(function (u) {
         return { id: u.id, name: u.name, email: u.email, role: u.role, phone: u.phone || "", title: u.title || "", department: u.department || "" };
@@ -2273,7 +2546,8 @@
       downloadFile("erp-backup-" + today() + ".json", JSON.stringify(backup, null, 2), "application/json");
       toast("تم تصدير النسخة الاحتياطية");
     });
-    document.getElementById("import-json").addEventListener("change", function (e) {
+    var importJson = document.getElementById("import-json");
+    if (importJson) importJson.addEventListener("change", function (e) {
       var file = e.target.files[0];
       if (!file) return;
       var reader = new FileReader();
@@ -2295,7 +2569,8 @@
       };
       reader.readAsText(file);
     });
-    document.getElementById("reset-data").addEventListener("click", function () {
+    var resetDataBtn = document.getElementById("reset-data");
+    if (resetDataBtn) resetDataBtn.addEventListener("click", function () {
       openModal(modalHead("إعادة تعيين البيانات") +
         "<p>سيتم حذف كل البيانات الحالية والعودة للبيانات التجريبية الافتراضية. هل أنت متأكد؟</p>" +
         '<div class="modal-foot"><button class="btn btn-danger" id="confirm-reset">🔄 نعم، إعادة تعيين</button>' +
@@ -2332,6 +2607,9 @@
       session = { user: data.user };
       company = data.company || null;
       permissions = data.permissions || {};
+      capabilities = data.capabilities || {};
+      allowedReports = data.allowedReports || [];
+      if (data.catalog) catalog = data.catalog;
       state.page = data.user.role === "superadmin" ? "platform" : "dashboard";
       return reloadDb();
     }).then(function () {

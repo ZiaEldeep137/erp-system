@@ -62,6 +62,19 @@ window.ERP_API = (function () {
     createCompany: function (company) { return request("POST", "/api/platform/companies", company); },
     updateCompany: function (id, company) { return request("PUT", "/api/platform/companies/" + encodeURIComponent(id), company); },
     deleteCompany: function (id) { return request("DELETE", "/api/platform/companies/" + encodeURIComponent(id)); },
+    platformCompanyUsers: function (id) { return request("GET", "/api/platform/companies/" + encodeURIComponent(id) + "/users"); },
+    platformUpdateUserPermissions: function (companyId, userId, data) {
+      return request("PUT", "/api/platform/companies/" + encodeURIComponent(companyId) + "/users/" + encodeURIComponent(userId) + "/permissions", data);
+    },
+    updateUserPermissions: function (id, data) { return request("PUT", "/api/users/" + encodeURIComponent(id) + "/permissions", data); },
+    exportData: function () { return request("GET", "/api/admin/export"); },
+    reportsList: function () { return request("GET", "/api/reports/list"); },
+    report: function (type, from, to) {
+      var q = [];
+      if (from) q.push("from=" + encodeURIComponent(from));
+      if (to) q.push("to=" + encodeURIComponent(to));
+      return request("GET", "/api/reports/" + encodeURIComponent(type) + (q.length ? "?" + q.join("&") : ""));
+    },
     importData: function (data) { return request("POST", "/api/admin/import", data); }
   };
 })();
