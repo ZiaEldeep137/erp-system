@@ -1,85 +1,419 @@
-const path = require('path');
-
-try {
-  if (typeof process.loadEnvFile === 'function') {
-    process.loadEnvFile(path.join(__dirname, '..', '.env'));
-  }
-} catch (error) {
-  void error;
-}
-
-const express = require('express');
-const cors = require('cors');
-const { auth } = require('./middleware/auth');
+const express = require("express");
+const cors = require("cors");
+const mongoose = require("mongoose");
+const bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
+const { models, COLLECTIONS } = require("./models");
+const { seedIfEmpty, resetDatabase, importDatabase } = require("./seed");
 
 const app = express();
+const JWT_SECRET = process.env.JWT_SECRET || "dev-secret-change-me";
 
-app.use(cors());
-app.use(express.json({ limit: '2mb' }));
-app.use(express.urlencoded({ extended: true }));
+app.use(cors({
+  origin: process.env.FRONTEND_ORIGIN ? process.env.FRONTEND_ORIGIN.split(",") : true,
+  credentials: false
+}));
+app.use(express.json({ limit: "5mb" }));
 
-app.get('/api/health', (req, res) => {
-  res.json({ ok: true, service: 'erp-system-backend', time: new Date().toISOString() });
+let connectPromise = null;
+function connectDb() {
+  if (!process.env.MONGODB_URI) return Promise.reject(new Error("MONGODB_URI is not set"));
+  if (mongoose.connection.readyState === 1) return Promise.resolve(mongoose.connection);
+  if (!connectPromise) {
+    connectPromise = mongoose.connect(process.env.MONGODB_URI, { serverSelectionTimeoutMS: 10000 })
+      .then(async () => {
+        await seedIfEmpty();
+        return mongoose.connection;
+      })
+      .catch((err) => {
+        connectPromise = null;
+        throw err;
+      });
+  }
+  return connectPromise;
+}
+
+async function requireDb(req, res, next) {
+  try {
+    await connectDb();
+    next();
+  } catch (err) {
+    res.status(503).json({ error: "Database unavailable: " + err.message });
+  }
+}
+
+function publicUser(user) {
+  return { id: user._id, name: user.name, email: user.email, role: user.role };
+}
+
+function auth(req, res, next) {
+  const header = req.headers.authorization || "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : "";
+  if (!token) return res.status(401).json({ error: "Missing token" });
+  try {
+    req.user = jwt.verify(token, JWT_SECRET);
+    next();
+  } catch (err) {
+    return res.status(401).json({ error: "Invalid or expired token" });
+  }
+}
+
+function requireRole(roles) {
+  return function (req, res, next) {
+    if (!roles.includes(req.user.role)) return res.status(403).json({ error: "Forbidden for role " + req.user.role });
+    next();
+  };
+}
+
+function newId(collection) {
+  return collection.slice(0, 3) + "-" + Date.now().toString(36) + Math.floor(Math.random() * 99999);
+}
+
+function cleanBody(collection, body) {
+  const doc = { ...(body || {}) };
+  delete doc._id;
+  delete doc.createdAt;
+  delete doc.updatedAt;
+  if (collection !== "users") {
+    delete doc.password;
+    delete doc.passwordHash;
+  }
+  return doc;
+}
+
+async function getSettings() {
+  const doc = await models.settings.findById("settings").lean();
+  if (!doc) return { companyName: "شركة الأفق لإدارة الأعمال", currency: "EGP", taxRate: 14, theme: "dark" };
+  const { _id, createdAt, updatedAt, ...settings } = doc;
+  return settings;
+}
+
+app.get("/api/health", async (req, res) => {
+  if (!process.env.MONGODB_URI) {
+    return res.status(503).json({ ok: false, database: "not configured", error: "MONGODB_URI is not set" });
+  }
+  try {
+    await connectDb();
+    res.json({ ok: true, database: "connected", name: mongoose.connection.name });
+  } catch (err) {
+    res.status(503).json({ ok: false, database: "unavailable", error: err.message });
+  }
 });
 
-app.use('/api/auth', require('./routes/auth'));
-app.use('/api/dashboard', auth, require('./routes/dashboard'));
-app.use('/api/products', auth, require('./routes/products'));
-app.use('/api/categories', auth, require('./routes/categories'));
-app.use('/api/warehouses', auth, require('./routes/warehouses'));
-app.use('/api/customers', auth, require('./routes/customers'));
-app.use('/api/suppliers', auth, require('./routes/suppliers'));
-app.use('/api/sales', auth, require('./routes/sales'));
-app.use('/api/purchases', auth, require('./routes/purchases'));
-app.use('/api/employees', auth, require('./routes/employees'));
-app.use('/api/departments', auth, require('./routes/departments'));
-app.use('/api/attendance', auth, require('./routes/attendance'));
-app.use('/api/payroll', auth, require('./routes/payroll'));
-app.use('/api/tasks', auth, require('./routes/tasks'));
-app.use('/api/projects', auth, require('./routes/projects'));
-app.use('/api/students', auth, require('./routes/students'));
-app.use('/api/teachers', auth, require('./routes/teachers'));
-app.use('/api/classes', auth, require('./routes/classes'));
-app.use('/api/grades', auth, require('./routes/grades'));
-app.use('/api/fees', auth, require('./routes/fees'));
-app.use('/api/expenses', auth, require('./routes/expenses'));
-app.use('/api/revenues', auth, require('./routes/revenues'));
-app.use('/api/settings', auth, require('./routes/settings'));
-app.use('/api/reports', auth, require('./routes/reports'));
-
-app.use((req, res) => {
-  res.status(404).json({ error: `Route not found: ${req.method} ${req.originalUrl}` });
+app.get("/api/public/settings", requireDb, async (req, res) => {
+  res.json({ settings: await getSettings() });
 });
 
-app.use((error, req, res, next) => {
-  void next;
-  if (error && error.statusCode) {
-    return res.status(error.statusCode).json({ error: error.message });
+app.post("/api/auth/login", requireDb, async (req, res) => {
+  const email = String(req.body.email || "").trim().toLowerCase();
+  const password = String(req.body.password || "");
+  const user = await models.users.findOne({ email }).lean();
+  if (!user || !(await bcrypt.compare(password, user.passwordHash || ""))) {
+    return res.status(401).json({ error: "Invalid email or password" });
   }
-  if (error && error.code === 'P2002') {
-    const target = error.meta && error.meta.target ? ` (${error.meta.target})` : '';
-    return res.status(409).json({ error: `A record with the same unique value already exists${target}` });
-  }
-  if (error && error.code === 'P2025') {
-    return res.status(404).json({ error: 'Record not found' });
-  }
-  if (error && error.code === 'P2003') {
-    return res.status(400).json({ error: 'Related record does not exist or is still in use' });
-  }
-  if (error && error.name === 'PrismaClientValidationError') {
-    return res.status(400).json({ error: 'Invalid data sent to the database' });
-  }
-  console.error(error);
-  return res.status(500).json({ error: 'Internal server error' });
+  const payload = publicUser(user);
+  const token = jwt.sign(payload, JWT_SECRET, { expiresIn: "7d" });
+  res.json({ token, user: payload });
 });
 
-const port = Number(process.env.PORT) || 4000;
+app.get("/api/auth/me", requireDb, auth, async (req, res) => {
+  const user = await models.users.findById(req.user.id).lean();
+  if (!user) return res.status(401).json({ error: "User no longer exists" });
+  res.json({ user: publicUser(user) });
+});
 
-if (require.main === module) {
-  app.listen(port, () => {
-    console.log(`ERP backend running on http://localhost:${port}`);
-    console.log(`Health check: http://localhost:${port}/api/health`);
+app.get("/api/bootstrap", requireDb, auth, async (req, res) => {
+  const data = { settings: await getSettings() };
+  for (const collection of COLLECTIONS) {
+    if (collection === "users" && req.user.role !== "admin") {
+      const self = await models.users.findById(req.user.id);
+      data.users = self ? [self.toJSON()] : [];
+    } else {
+      const docs = await models[collection].find({}).sort({ createdAt: -1 });
+      data[collection] = docs.map((d) => d.toJSON());
+    }
+  }
+  res.json(data);
+});
+
+async function adjustProductStock(productId, delta) {
+  const product = await models.products.findById(productId);
+  if (!product) return;
+  product.stock = Math.max(0, (product.stock || 0) + delta);
+  await product.save();
+}
+
+async function addMovement(productId, type, qty, date, ref, note) {
+  await models.stockMovements.create({
+    _id: newId("mov"), productId, type, qty,
+    date: date || new Date().toISOString().slice(0, 10), ref: ref || "", note: note || ""
   });
 }
 
+async function applyInvoice(kind, inv, direction) {
+  const isSales = kind === "sales";
+  for (const item of inv.items || []) {
+    const delta = (isSales ? -item.qty : item.qty) * direction;
+    await adjustProductStock(item.productId, delta);
+    await addMovement(
+      item.productId,
+      direction > 0 ? (isSales ? "بيع" : "شراء") : "تسوية",
+      delta,
+      inv.date,
+      inv.number,
+      (direction > 0 ? (isSales ? "فاتورة بيع " : "فاتورة شراء ") : "إلغاء فاتورة ") + inv.number
+    );
+  }
+  const partnerCollection = isSales ? "customers" : "suppliers";
+  const partnerId = isSales ? inv.customerId : inv.supplierId;
+  if (partnerId) {
+    const partner = await models[partnerCollection].findById(partnerId);
+    if (partner) {
+      const owed = inv.status === "pending" ? (inv.total || 0) : 0;
+      partner.balance = Math.max(0, (partner.balance || 0) + owed * direction);
+      await partner.save();
+    }
+  }
+}
+
+async function adjustStudentFees(studentId, delta) {
+  const student = await models.students.findById(studentId);
+  if (!student) return;
+  student.feesPaid = Math.max(0, (student.feesPaid || 0) + delta);
+  student.feesStatus = student.feesPaid >= student.feesTotal && student.feesTotal > 0
+    ? "paid" : (student.feesPaid > 0 ? "partial" : "unpaid");
+  await student.save();
+}
+
+function computeDerived(collection, doc) {
+  if (collection === "payroll") {
+    doc.net = (doc.base || 0) + (doc.bonus || 0) - (doc.deductions || 0);
+  }
+  if (collection === "students") {
+    doc.feesPaid = doc.feesPaid || 0;
+    doc.feesStatus = doc.feesPaid >= doc.feesTotal && doc.feesTotal > 0
+      ? "paid" : (doc.feesPaid > 0 ? "partial" : "unpaid");
+  }
+  if (collection === "sales" || collection === "purchases") {
+    const items = doc.items || [];
+    doc.subtotal = items.reduce((sum, i) => sum + (i.qty || 0) * (i.price || 0), 0);
+    doc.discount = doc.discount || 0;
+    doc.taxRate = doc.taxRate || 0;
+    doc.tax = Math.round((doc.subtotal - doc.discount) * doc.taxRate / 100);
+    doc.total = doc.subtotal - doc.discount + doc.tax;
+  }
+  return doc;
+}
+
+app.get("/api/dashboard", requireDb, auth, async (req, res) => {
+  const [sales, purchases, products, customers, employees, students, expenses, revenues, fees, payroll] =
+    await Promise.all(["sales", "purchases", "products", "customers", "employees", "students", "expenses", "revenues", "fees", "payroll"]
+      .map((c) => models[c].find({}).lean()));
+  const sum = (rows, key) => rows.reduce((a, r) => a + (r[key] || 0), 0);
+  const salesTotal = sum(sales, "total");
+  const purchasesTotal = sum(purchases, "total");
+  const expensesTotal = sum(expenses, "amount");
+  const revenuesTotal = sum(revenues, "amount");
+  const feesTotal = sum(fees, "amount");
+  res.json({
+    sales: salesTotal,
+    purchases: purchasesTotal,
+    expenses: expensesTotal,
+    revenues: revenuesTotal,
+    fees: feesTotal,
+    income: salesTotal + revenuesTotal + feesTotal,
+    outgo: purchasesTotal + expensesTotal,
+    net: salesTotal + revenuesTotal + feesTotal - purchasesTotal - expensesTotal,
+    inventoryValue: products.reduce((a, p) => a + (p.stock || 0) * (p.cost || 0), 0),
+    payrollNet: sum(payroll, "net"),
+    counts: {
+      products: products.length, customers: customers.length,
+      employees: employees.length, students: students.length,
+      lowStock: products.filter((p) => (p.stock || 0) <= 5).length
+    }
+  });
+});
+
+app.get("/api/reports/summary", requireDb, auth, async (req, res) => {
+  const from = req.query.from || "";
+  const to = req.query.to || "";
+  const inRange = (row) => (!from || (row.date || "") >= from) && (!to || (row.date || "") <= to);
+  const load = async (c) => (await models[c].find({}).lean()).filter(inRange);
+  const [sales, purchases, expenses, revenues, fees, attendance] =
+    await Promise.all(["sales", "purchases", "expenses", "revenues", "fees", "attendance"].map(load));
+  const [products, payroll, students, grades] =
+    await Promise.all(["products", "payroll", "students", "grades"].map((c) => models[c].find({}).lean()));
+  const sum = (rows, key) => rows.reduce((a, r) => a + (r[key] || 0), 0);
+  const summary = {
+    from, to,
+    sales: { count: sales.length, total: sum(sales, "total"), paid: sum(sales.filter((s) => s.status === "paid"), "total"), pending: sum(sales.filter((s) => s.status === "pending"), "total") },
+    purchases: { count: purchases.length, total: sum(purchases, "total"), paid: sum(purchases.filter((s) => s.status === "paid"), "total"), pending: sum(purchases.filter((s) => s.status === "pending"), "total") },
+    expenses: { count: expenses.length, total: sum(expenses, "amount") },
+    revenues: { count: revenues.length, total: sum(revenues, "amount") },
+    fees: { count: fees.length, total: sum(fees, "amount") },
+    profit: sum(sales, "total") + sum(revenues, "amount") + sum(fees, "amount") - sum(purchases, "total") - sum(expenses, "amount"),
+    inventory: {
+      products: products.length,
+      value: products.reduce((a, p) => a + (p.stock || 0) * (p.cost || 0), 0),
+      lowStock: products.filter((p) => (p.stock || 0) <= 5).map((p) => ({ id: p._id, name: p.name, stock: p.stock }))
+    },
+    payroll: { count: payroll.length, net: sum(payroll, "net") },
+    attendance: {
+      present: attendance.filter((a) => a.status === "present").length,
+      absent: attendance.filter((a) => a.status === "absent").length,
+      late: attendance.filter((a) => a.status === "late").length
+    },
+    school: {
+      students: students.length,
+      feesTotal: sum(students, "feesTotal"),
+      feesPaid: sum(students, "feesPaid"),
+      averageGrade: grades.length ? Math.round(grades.reduce((a, g) => a + (g.score / (g.maxScore || 100)) * 100, 0) / grades.length * 10) / 10 : 0
+    }
+  };
+  if (req.query.format === "csv") {
+    const rows = [
+      ["section", "metric", "value"],
+      ["sales", "total", summary.sales.total],
+      ["purchases", "total", summary.purchases.total],
+      ["expenses", "total", summary.expenses.total],
+      ["revenues", "total", summary.revenues.total],
+      ["fees", "total", summary.fees.total],
+      ["profit", "net", summary.profit],
+      ["inventory", "value", summary.inventory.value],
+      ["payroll", "net", summary.payroll.net]
+    ];
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    return res.send(rows.map((r) => r.join(",")).join("\n"));
+  }
+  res.json(summary);
+});
+
+app.put("/api/settings", requireDb, auth, requireRole(["admin"]), async (req, res) => {
+  const settings = cleanBody("settings", req.body);
+  delete settings.id;
+  await models.settings.updateOne({ _id: "settings" }, { $set: { ...settings, _id: "settings" } }, { upsert: true });
+  res.json({ settings: await getSettings() });
+});
+
+app.post("/api/admin/reset", requireDb, auth, requireRole(["admin"]), async (req, res) => {
+  await resetDatabase();
+  res.json({ ok: true, message: "Demo data reset" });
+});
+
+app.post("/api/admin/import", requireDb, auth, requireRole(["admin"]), async (req, res) => {
+  if (!req.body || !Array.isArray(req.body.products) || !req.body.settings) {
+    return res.status(400).json({ error: "Invalid backup file" });
+  }
+  await importDatabase(req.body);
+  res.json({ ok: true, message: "Backup imported" });
+});
+
+function collectionGuard(req, res, next) {
+  if (!COLLECTIONS.includes(req.params.collection)) {
+    return res.status(404).json({ error: "Unknown collection" });
+  }
+  if (req.params.collection === "users" && req.user.role !== "admin") {
+    return res.status(403).json({ error: "Users are admin only" });
+  }
+  next();
+}
+
+app.get("/api/:collection", requireDb, auth, collectionGuard, async (req, res) => {
+  const collection = req.params.collection;
+  const docs = await models[collection].find({}).sort({ createdAt: -1 });
+  let rows = docs.map((d) => d.toJSON());
+  const q = String(req.query.q || "").trim().toLowerCase();
+  if (q) rows = rows.filter((r) => JSON.stringify(r).toLowerCase().includes(q));
+  const offset = Math.max(0, Number(req.query.offset) || 0);
+  const limit = Number(req.query.limit) || 0;
+  if (limit > 0) rows = rows.slice(offset, offset + limit);
+  res.json(rows);
+});
+
+app.get("/api/:collection/:id", requireDb, auth, collectionGuard, async (req, res) => {
+  const doc = await models[req.params.collection].findById(req.params.id);
+  if (!doc) return res.status(404).json({ error: "Not found" });
+  res.json(doc.toJSON());
+});
+
+app.post("/api/:collection", requireDb, auth, collectionGuard, async (req, res) => {
+  const collection = req.params.collection;
+  const body = cleanBody(collection, req.body);
+  const id = body.id || newId(collection);
+  delete body.id;
+  const doc = computeDerived(collection, { ...body, _id: id });
+  if (collection === "users") {
+    if (!doc.email || !doc.password) return res.status(400).json({ error: "Email and password are required" });
+    const exists = await models.users.findOne({ email: String(doc.email).toLowerCase() });
+    if (exists) return res.status(409).json({ error: "Email already registered" });
+    doc.email = String(doc.email).toLowerCase();
+    doc.passwordHash = await bcrypt.hash(doc.password, 10);
+    delete doc.password;
+  }
+  const created = await models[collection].create(doc);
+  if (collection === "sales" || collection === "purchases") await applyInvoice(collection, created.toObject(), 1);
+  if (collection === "fees") await adjustStudentFees(created.studentId, created.amount || 0);
+  if (collection === "stockMovements") await adjustProductStock(created.productId, created.qty || 0);
+  res.status(201).json(created.toJSON());
+});
+
+async function updateHandler(req, res) {
+  const collection = req.params.collection;
+  const existing = await models[collection].findById(req.params.id);
+  if (!existing) return res.status(404).json({ error: "Not found" });
+  const old = existing.toObject();
+  const body = cleanBody(collection, req.body);
+  delete body.id;
+  const merged = computeDerived(collection, { ...old, ...body, _id: old._id });
+  if (collection === "users") {
+    if (merged.email) {
+      const dup = await models.users.findOne({ email: String(merged.email).toLowerCase(), _id: { $ne: old._id } });
+      if (dup) return res.status(409).json({ error: "Email already registered" });
+      merged.email = String(merged.email).toLowerCase();
+    }
+    if (body.password) merged.passwordHash = await bcrypt.hash(body.password, 10);
+    delete merged.password;
+  }
+  if (collection === "sales" || collection === "purchases") await applyInvoice(collection, old, -1);
+  if (collection === "fees") await adjustStudentFees(old.studentId, -(old.amount || 0));
+  if (collection === "stockMovements") await adjustProductStock(old.productId, -(old.qty || 0));
+  Object.assign(existing, merged);
+  await existing.save();
+  if (collection === "sales" || collection === "purchases") await applyInvoice(collection, existing.toObject(), 1);
+  if (collection === "fees") await adjustStudentFees(existing.studentId, existing.amount || 0);
+  if (collection === "stockMovements") await adjustProductStock(existing.productId, existing.qty || 0);
+  res.json(existing.toJSON());
+}
+
+app.put("/api/:collection/:id", requireDb, auth, collectionGuard, updateHandler);
+app.patch("/api/:collection/:id", requireDb, auth, collectionGuard, updateHandler);
+
+app.delete("/api/:collection/:id", requireDb, auth, collectionGuard, requireRole(["admin", "manager"]), async (req, res) => {
+  const collection = req.params.collection;
+  const existing = await models[collection].findById(req.params.id);
+  if (!existing) return res.status(404).json({ error: "Not found" });
+  if (collection === "users" && existing._id === req.user.id) {
+    return res.status(400).json({ error: "You cannot delete your own account" });
+  }
+  const old = existing.toObject();
+  if (collection === "sales" || collection === "purchases") await applyInvoice(collection, old, -1);
+  if (collection === "fees") await adjustStudentFees(old.studentId, -(old.amount || 0));
+  if (collection === "stockMovements") await adjustProductStock(old.productId, -(old.qty || 0));
+  await existing.deleteOne();
+  res.json({ ok: true, id: req.params.id });
+});
+
+app.use((req, res) => res.status(404).json({ error: "Not found" }));
+
+app.use((err, req, res, next) => {
+  console.error(err);
+  res.status(500).json({ error: err.message || "Server error" });
+});
+
+if (require.main === module) {
+  const port = process.env.PORT || 4000;
+  app.listen(port, () => console.log("ERP backend listening on port " + port));
+}
+
 module.exports = app;
+module.exports.connectDb = connectDb;

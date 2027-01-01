@@ -1,25 +1,27 @@
 (function () {
-  var DB_KEY = "erp_db_v1";
-  var SESSION_KEY = "erp_session_v1";
-  var db = loadDb();
-  var session = loadSession();
+  var COLLECTIONS = ["users", "categories", "warehouses", "products", "stockMovements", "customers", "sales", "suppliers", "purchases", "departments", "employees", "attendance", "payroll", "projects", "tasks", "classes", "students", "teachers", "grades", "fees", "expenses", "revenues", "activity"];
+  var db = emptyDb();
+  var session = null;
+  var booting = true;
   var state = { page: "dashboard", search: "", filter: "", sidebarOpen: false };
-  function loadDb() {
-    try {
-      var raw = localStorage.getItem(DB_KEY);
-      if (raw) { var parsed = JSON.parse(raw); if (parsed && parsed.products) return parsed; }
-    } catch (e) {}
-    var seeded = window.ERP_SEED();
-    localStorage.setItem(DB_KEY, JSON.stringify(seeded));
-    return seeded;
+  function emptyDb() {
+    var data = { settings: { companyName: "شركة الأفق لإدارة الأعمال", currency: "EGP", taxRate: 14, theme: "dark" } };
+    COLLECTIONS.forEach(function (c) { data[c] = []; });
+    return data;
   }
-  function saveDb() { localStorage.setItem(DB_KEY, JSON.stringify(db)); }
-  function loadSession() {
-    try { return JSON.parse(localStorage.getItem(SESSION_KEY) || "null"); } catch (e) { return null; }
+  function applyBootstrap(data) {
+    var theme = db.settings.theme;
+    db = emptyDb();
+    COLLECTIONS.forEach(function (c) { if (Array.isArray(data[c])) db[c] = data[c]; });
+    if (data.settings) db.settings = data.settings;
+    if (theme && session && session.user && session.user.role !== "admin") db.settings.theme = theme;
+  }
+  function reloadDb() {
+    return window.ERP_API.bootstrap().then(function (data) { applyBootstrap(data); return data; });
   }
   function currentUser() {
-    if (!session) return null;
-    return db.users.find(function (u) { return u.id === session.userId; }) || null;
+    if (!session || !session.user) return null;
+    return db.users.find(function (u) { return u.id === session.user.id; }) || session.user;
   }
   function uid(p) { return p + "-" + Date.now().toString(36) + Math.floor(Math.random() * 99999); }
   function esc(s) {
@@ -47,8 +49,9 @@
   }
   function logActivity(text) {
     var u = currentUser();
-    db.activity.unshift({ id: uid("act"), text: text, date: today(), user: u ? u.name : "النظام" });
-    db.activity = db.activity.slice(0, 80);
+    var row = { id: uid("act"), text: text, date: today(), user: u ? u.name : "النظام" };
+    db.activity.unshift(row);
+    return window.ERP_API.create("activity", row).catch(function () { return null; });
   }
   function badge(text, cls) { return '<span class="badge ' + cls + '">' + esc(text) + "</span>"; }
   function statusBadge(v) {
@@ -58,7 +61,7 @@
       inactive: ["غير نشط", "b-muted"], present: ["حاضر", "b-ok"], absent: ["غائب", "b-danger"],
       late: ["متأخر", "b-warn"], todo: ["قيد الانتظار", "b-muted"], doing: ["قيد التنفيذ", "b-info"],
       done: ["مكتملة", "b-ok"], admin: ["مدير النظام", "b-violet"], manager: ["مدير", "b-info"],
-      employee: ["موظف", "b-muted"]
+      employee: ["موظف", "b-muted"], teacher: ["معلم", "b-info"]
     };
     var m = map[v] || [v, "b-muted"];
     return badge(m[0], m[1]);
@@ -68,9 +71,10 @@
     if (!u) return false;
     if (u.role === "admin") return true;
     if (u.role === "manager") return page !== "settings" && page !== "users";
+    if (u.role === "teacher") return ["dashboard", "students", "teachers", "classes", "grades", "fees", "tasks", "attendance"].indexOf(page) >= 0;
     return ["dashboard", "products", "sales", "customers", "tasks", "attendance"].indexOf(page) >= 0;
   }
-  function canDelete() { var u = currentUser(); return u && u.role !== "employee"; }
+  function canDelete() { var u = currentUser(); return u && (u.role === "admin" || u.role === "manager"); }
   var NAV = [
     ["الرئيسية", [["dashboard", "🏠", "لوحة التحكم"]]],
     ["المخزون والمبيعات", [
@@ -153,12 +157,6 @@
         { k: "date", label: "التاريخ", type: "date", required: true },
         { k: "note", label: "ملاحظة", required: true }
       ],
-      onSave: function (row, old) {
-        if (old) adjustStock(old.productId, -old.qty);
-        adjustStock(row.productId, row.qty);
-        row.ref = row.ref || "ADJ";
-      },
-      onDelete: function (row) { adjustStock(row.productId, -row.qty); },
       columns: [
         ["التاريخ", function (r) { return esc(r.date); }],
         ["المنتج", function (r) { return esc(nameOf("products", r.productId)); }],
@@ -389,11 +387,6 @@
         { k: "date", label: "التاريخ", type: "date", required: true },
         { k: "method", label: "طريقة الدفع", type: "select", options: [["نقدي", "نقدي"], ["تحويل بنكي", "تحويل بنكي"], ["بطاقة", "بطاقة"]], required: true }
       ],
-      onSave: function (row, old) {
-        if (old) adjustStudentFees(old.studentId, -old.amount);
-        adjustStudentFees(row.studentId, row.amount);
-      },
-      onDelete: function (row) { adjustStudentFees(row.studentId, -row.amount); },
       columns: [
         ["الطالب", function (r) { return "<b>" + esc(nameOf("students", r.studentId)) + "</b>"; }],
         ["المبلغ", function (r) { return money(r.amount); }],
@@ -434,12 +427,14 @@
       fields: [
         { k: "name", label: "الاسم", required: true },
         { k: "email", label: "البريد الإلكتروني", type: "email", required: true },
-        { k: "password", label: "كلمة المرور", required: true },
-        { k: "role", label: "الدور", type: "select", options: [["admin", "مدير النظام"], ["manager", "مدير"], ["employee", "موظف"]], required: true }
+        { k: "password", label: "كلمة المرور (اتركها فارغة عند التعديل للإبقاء عليها)" },
+        { k: "role", label: "الدور", type: "select", options: [["admin", "مدير النظام"], ["manager", "مدير"], ["employee", "موظف"], ["teacher", "معلم"]], required: true }
       ],
       validate: function (row, old) {
         var dup = db.users.some(function (u) { return u.email.toLowerCase() === row.email.toLowerCase() && (!old || u.id !== old.id); });
-        return dup ? "هذا البريد مسجل بالفعل" : "";
+        if (dup) return "هذا البريد مسجل بالفعل";
+        if (!old && !row.password) return "كلمة المرور مطلوبة للمستخدم الجديد";
+        return "";
       },
       columns: [
         ["المستخدم", function (r) { return "<b>" + esc(r.name) + "</b>"; }],
@@ -448,28 +443,26 @@
       ]
     }
   };
-  function adjustStock(productId, delta) {
-    var p = db.products.find(function (x) { return x.id === productId; });
-    if (p) p.stock = Math.max(0, p.stock + delta);
-  }
-  function adjustStudentFees(studentId, delta) {
-    var s = db.students.find(function (x) { return x.id === studentId; });
-    if (!s) return;
-    s.feesPaid = Math.max(0, s.feesPaid + delta);
-    s.feesStatus = s.feesPaid >= s.feesTotal && s.feesTotal > 0 ? "paid" : (s.feesPaid > 0 ? "partial" : "unpaid");
-  }
   var Store = {
     all: function (coll) { return db[coll] || []; },
     byId: function (coll, idVal) { return (db[coll] || []).find(function (r) { return r.id === idVal; }) || null; },
-    insert: function (coll, row) { db[coll].unshift(row); saveDb(); return row; },
+    insert: function (coll, row) {
+      return window.ERP_API.create(coll, row).then(function (created) {
+        db[coll].unshift(created);
+        return created;
+      });
+    },
     update: function (coll, idVal, patch) {
-      var row = Store.byId(coll, idVal);
-      if (row) Object.assign(row, patch);
-      saveDb(); return row;
+      return window.ERP_API.update(coll, idVal, patch).then(function (updated) {
+        var row = Store.byId(coll, idVal);
+        if (row) Object.assign(row, updated);
+        return updated;
+      });
     },
     remove: function (coll, idVal) {
-      db[coll] = db[coll].filter(function (r) { return r.id !== idVal; });
-      saveDb();
+      return window.ERP_API.remove(coll, idVal).then(function () {
+        db[coll] = db[coll].filter(function (r) { return r.id !== idVal; });
+      });
     },
     between: function (rows, from, to, dateKey) {
       return rows.filter(function (r) {
@@ -502,6 +495,10 @@
     applyTheme();
     var u = currentUser();
     var app = document.getElementById("app");
+    if (booting) {
+      app.innerHTML = '<div class="login-wrap"><div class="login-card"><div class="login-logo">ERP</div><h1>' + esc(db.settings.companyName) + '</h1><p class="sub">جاري الاتصال بالسيرفر وتحميل البيانات...</p></div></div>';
+      return;
+    }
     if (!u) { app.innerHTML = loginHtml(); bindLogin(); return; }
     if (!canAccess(state.page)) state.page = "dashboard";
     app.innerHTML =
@@ -517,7 +514,8 @@
     var demos = [
       ["مدير النظام", "admin@erp.local", "admin123"],
       ["مدير", "manager@erp.local", "manager123"],
-      ["موظف", "employee@erp.local", "employee123"]
+      ["موظف", "employee@erp.local", "employee123"],
+      ["معلم", "teacher@erp.local", "teacher123"]
     ];
     return '<div class="login-wrap"><div class="login-card">' +
       '<div class="login-logo">ERP</div><h1>' + esc(db.settings.companyName) + "</h1>" +
@@ -535,21 +533,30 @@
       }).join("") + "</div></div></div>";
   }
   function doLogin(email, password) {
-    var u = db.users.find(function (x) {
-      return x.email.toLowerCase() === String(email).trim().toLowerCase() && x.password === password;
+    var err = document.getElementById("login-err");
+    if (err) { err.textContent = "جاري تسجيل الدخول..."; err.classList.add("show"); }
+    window.ERP_API.login(email, password).then(function (data) {
+      session = { user: data.user };
+      return reloadDb();
+    }).then(function () {
+      state.page = "dashboard"; state.search = ""; state.filter = "";
+      return logActivity("تسجيل دخول: " + session.user.name);
+    }).then(function () {
+      return reloadDb();
+    }).then(function () {
+      render();
+      toast("أهلاً بك يا " + session.user.name);
+    }).catch(function (e) {
+      session = null;
+      window.ERP_API.setToken("");
+      var box = document.getElementById("login-err");
+      if (box) {
+        box.textContent = e.message === "Invalid email or password"
+          ? "بيانات الدخول غير صحيحة، جرّب أحد الحسابات التجريبية بالأسفل"
+          : e.message;
+        box.classList.add("show");
+      }
     });
-    if (!u) {
-      var err = document.getElementById("login-err");
-      if (err) { err.textContent = "بيانات الدخول غير صحيحة، جرّب أحد الحسابات التجريبية بالأسفل"; err.classList.add("show"); }
-      return;
-    }
-    session = { userId: u.id };
-    localStorage.setItem(SESSION_KEY, JSON.stringify(session));
-    state.page = "dashboard"; state.search = ""; state.filter = "";
-    logActivity("تسجيل دخول: " + u.name);
-    saveDb();
-    render();
-    toast("أهلاً بك يا " + u.name);
   }
   function bindLogin() {
     document.getElementById("login-form").addEventListener("submit", function (e) {
@@ -573,7 +580,7 @@
       '<div class="brand"><div class="logo">ERP</div><div><h2>' + esc(db.settings.companyName) + "</h2><span>نظام إدارة الأعمال</span></div></div>" +
       '<nav class="nav">' + nav + "</nav>" +
       '<div class="side-user"><div class="avatar">' + esc(u.name.charAt(0)) + '</div><div class="info"><b>' + esc(u.name) + "</b><span>" +
-      ({ admin: "مدير النظام", manager: "مدير", employee: "موظف" })[u.role] + '</span></div>' +
+      (({ admin: "مدير النظام", manager: "مدير", employee: "موظف", teacher: "معلم" })[u.role] || u.role) + '</span></div>' +
       '<button class="icon-btn" id="logout-btn" title="تسجيل الخروج">⏻</button></div></aside>';
   }
   function topbarHtml(u) {
@@ -593,7 +600,8 @@
     });
     document.getElementById("logout-btn").addEventListener("click", function () {
       session = null;
-      localStorage.removeItem(SESSION_KEY);
+      window.ERP_API.setToken("");
+      db = emptyDb();
       render();
       toast("تم تسجيل الخروج");
     });
@@ -604,7 +612,10 @@
     if (bg) bg.addEventListener("click", function () { state.sidebarOpen = false; render(); });
     document.getElementById("theme-btn").addEventListener("click", function () {
       db.settings.theme = db.settings.theme === "light" ? "dark" : "light";
-      saveDb(); render();
+      render();
+      if (currentUser() && currentUser().role === "admin") {
+        window.ERP_API.saveSettings(db.settings).catch(function (e) { toast(e.message, true); });
+      }
     });
     var search = document.getElementById("top-search");
     search.addEventListener("input", function () {
@@ -928,13 +939,22 @@
         return;
       }
       if (cfg.compute) cfg.compute(data);
-      if (cfg.onSave) cfg.onSave(data, row);
-      if (isNew) Store.insert(key, data); else Store.update(key, row.id, data);
-      logActivity((isNew ? "تمت إضافة " : "تم تعديل ") + cfg.singular + ": " + (data.name || data.title || data.number || ""));
-      saveDb();
-      closeModal();
-      refreshContent();
-      toast("تم حفظ " + cfg.singular + " بنجاح ✅");
+      if (key === "users" && !data.password) delete data.password;
+      if (key === "stockMovements" && !data.ref) data.ref = "ADJ";
+      var savePromise = isNew ? Store.insert(key, data) : Store.update(key, row.id, data);
+      savePromise.then(function () {
+        return logActivity((isNew ? "تمت إضافة " : "تم تعديل ") + cfg.singular + ": " + (data.name || data.title || data.number || ""));
+      }).then(function () {
+        return reloadDb();
+      }).then(function () {
+        closeModal();
+        refreshContent();
+        toast("تم حفظ " + cfg.singular + " بنجاح ✅");
+      }).catch(function (e) {
+        var box2 = document.getElementById("form-err");
+        if (box2) { box2.textContent = e.message; box2.classList.add("show"); }
+        toast(e.message, true);
+      });
     });
   }
   function confirmDelete(key, row) {
@@ -950,24 +970,15 @@
       '<button class="btn" data-close>إلغاء</button></div>');
     document.querySelectorAll("[data-close]").forEach(function (b) { b.addEventListener("click", closeModal); });
     document.getElementById("confirm-del").addEventListener("click", function () {
-      if (cfg.onDelete) cfg.onDelete(row);
-      if (key === "sales" || key === "purchases") revertInvoiceStock(key, row);
-      Store.remove(key, row.id);
-      logActivity("تم حذف " + cfg.singular + ": " + (row.name || row.title || row.number || ""));
-      saveDb();
-      closeModal();
-      refreshContent();
-      toast("تم الحذف بنجاح");
-    });
-  }
-  function revertInvoiceStock(kind, inv) {
-    inv.items.forEach(function (i) {
-      adjustStock(i.productId, kind === "sales" ? i.qty : -i.qty);
-      db.stockMovements.unshift({
-        id: uid("mov"), productId: i.productId, type: "تسوية",
-        qty: kind === "sales" ? i.qty : -i.qty, date: today(), ref: inv.number,
-        note: "إلغاء فاتورة " + inv.number
-      });
+      Store.remove(key, row.id).then(function () {
+        return logActivity("تم حذف " + cfg.singular + ": " + (row.name || row.title || row.number || ""));
+      }).then(function () {
+        return reloadDb();
+      }).then(function () {
+        closeModal();
+        refreshContent();
+        toast("تم الحذف بنجاح");
+      }).catch(function (e) { toast(e.message, true); });
     });
   }
   function invoicesHtml(kind) {
@@ -1134,27 +1145,26 @@
         return;
       }
       var t = recalc();
-      if (inv) revertInvoiceStock(kind, inv);
       var number = inv ? inv.number : (isSales ? "INV-" : "PUR-") + (1001 + db[kind].length + Math.floor(Math.random() * 90));
       var record = {
         id: inv ? inv.id : uid(kind.slice(0, 3)), number: number, date: date, items: newItems,
         discount: t.discount, taxRate: t.taxRate, subtotal: t.sub, tax: t.tax, total: t.total, status: status
       };
       record[partnerKey] = partnerId;
-      newItems.forEach(function (i) {
-        adjustStock(i.productId, isSales ? -i.qty : i.qty);
-        db.stockMovements.unshift({
-          id: uid("mov"), productId: i.productId, type: isSales ? "بيع" : "شراء",
-          qty: isSales ? -i.qty : i.qty, date: date, ref: number,
-          note: (isSales ? "فاتورة بيع " : "فاتورة شراء ") + number
-        });
+      var savePromise = inv ? Store.update(kind, inv.id, record) : Store.insert(kind, record);
+      savePromise.then(function () {
+        return logActivity((inv ? "تم تعديل " : "تم إنشاء ") + (isSales ? "فاتورة بيع " : "فاتورة شراء ") + number + " بقيمة " + money(t.total));
+      }).then(function () {
+        return reloadDb();
+      }).then(function () {
+        closeModal();
+        refreshContent();
+        toast("تم حفظ الفاتورة " + number + " وتحديث المخزون ✅");
+      }).catch(function (e) {
+        var box = document.getElementById("form-err");
+        if (box) { box.textContent = e.message; box.classList.add("show"); }
+        toast(e.message, true);
       });
-      if (inv) Store.update(kind, inv.id, record); else Store.insert(kind, record);
-      logActivity((inv ? "تم تعديل " : "تم إنشاء ") + (isSales ? "فاتورة بيع " : "فاتورة شراء ") + number + " بقيمة " + money(t.total));
-      saveDb();
-      closeModal();
-      refreshContent();
-      toast("تم حفظ الفاتورة " + number + " وتحديث المخزون ✅");
     });
   }
   function viewInvoice(kind, inv) {
@@ -1510,12 +1520,19 @@
       db.settings.currency = form.currency.value.trim() || "EGP";
       db.settings.taxRate = Number(form.taxRate.value) || 0;
       db.settings.theme = form.theme.value;
-      saveDb();
-      render();
-      toast("تم حفظ الإعدادات ✅");
+      window.ERP_API.saveSettings(db.settings).then(function () {
+        return reloadDb();
+      }).then(function () {
+        render();
+        toast("تم حفظ الإعدادات ✅");
+      }).catch(function (e) { toast(e.message, true); });
     });
     document.getElementById("export-json").addEventListener("click", function () {
-      downloadFile("erp-backup-" + today() + ".json", JSON.stringify(db, null, 2), "application/json");
+      var backup = JSON.parse(JSON.stringify(db));
+      backup.users = (backup.users || []).map(function (u) {
+        return { id: u.id, name: u.name, email: u.email, role: u.role };
+      });
+      downloadFile("erp-backup-" + today() + ".json", JSON.stringify(backup, null, 2), "application/json");
       toast("تم تصدير النسخة الاحتياطية");
     });
     document.getElementById("import-json").addEventListener("change", function (e) {
@@ -1523,20 +1540,20 @@
       if (!file) return;
       var reader = new FileReader();
       reader.onload = function () {
+        var parsed = null;
         try {
-          var parsed = JSON.parse(reader.result);
-          if (!parsed || !parsed.products || !parsed.users || !parsed.settings) throw new Error("bad");
-          db = parsed;
-          saveDb();
-          if (!currentUser()) {
-            session = null;
-            localStorage.removeItem(SESSION_KEY);
-          }
-          render();
-          toast("تم استيراد البيانات بنجاح ✅");
+          parsed = JSON.parse(reader.result);
+          if (!parsed || !parsed.products || !parsed.settings) throw new Error("bad");
         } catch (err) {
           toast("ملف غير صالح — تأكد أنه نسخة احتياطية من النظام", true);
+          return;
         }
+        window.ERP_API.importData(parsed).then(function () {
+          return reloadDb();
+        }).then(function () {
+          render();
+          toast("تم استيراد البيانات بنجاح ✅");
+        }).catch(function (err) { toast(err.message, true); });
       };
       reader.readAsText(file);
     });
@@ -1547,13 +1564,36 @@
         '<button class="btn" data-close>إلغاء</button></div>');
       document.querySelectorAll("[data-close]").forEach(function (b) { b.addEventListener("click", closeModal); });
       document.getElementById("confirm-reset").addEventListener("click", function () {
-        db = window.ERP_SEED();
-        saveDb();
-        closeModal();
-        render();
-        toast("تمت إعادة تعيين البيانات التجريبية");
+        window.ERP_API.reset().then(function () {
+          return reloadDb();
+        }).then(function () {
+          closeModal();
+          render();
+          toast("تمت إعادة تعيين البيانات التجريبية");
+        }).catch(function (e) { toast(e.message, true); });
       });
     });
   }
   render();
+  window.ERP_API.publicSettings().then(function (data) {
+    if (data && data.settings) db.settings = data.settings;
+  }).catch(function () { return null; }).then(function () {
+    if (!window.ERP_API.token()) {
+      booting = false;
+      render();
+      return null;
+    }
+    return window.ERP_API.me().then(function (data) {
+      session = { user: data.user };
+      return reloadDb();
+    }).then(function () {
+      booting = false;
+      render();
+    }).catch(function () {
+      session = null;
+      window.ERP_API.setToken("");
+      booting = false;
+      render();
+    });
+  });
 })();

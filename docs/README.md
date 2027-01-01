@@ -1,0 +1,49 @@
+# ERP System Documentation
+
+نظام ERP متكامل بالعربية للشركات والمحلات والمدارس: مخزون ومبيعات ومشتريات وموارد بشرية وإدارة مدرسية ومحاسبة وتقارير، ببيانات حقيقية على MongoDB Atlas وباك إند على Vercel.
+
+## Live links
+
+- Frontend: https://ziaeldeep137.github.io/erp-system/
+- Backend API: https://erp-system-backend.vercel.app
+- Health check: https://erp-system-backend.vercel.app/api/health
+
+## Architecture
+
+```
+Browser (GitHub Pages frontend)
+  index.html + assets/css/style.css + assets/js/data.js (API client) + assets/js/app.js (UI)
+        |
+        | HTTPS + JWT
+        v
+Vercel (backend/ Express serverless)
+  backend/src/index.js  -> routes, auth, business rules
+  backend/src/models.js -> Mongoose models
+  backend/src/seed.js   -> auto-seed, reset, import
+  backend/src/seedData.js -> Arabic demo dataset
+        |
+        v
+MongoDB Atlas (database: erp-system)
+```
+
+The frontend stores no business data locally. The only browser storage is the JWT auth token. On login the frontend calls `GET /api/bootstrap` and keeps an in-memory cache for fast rendering; every create/update/delete goes to the API and the cache is reloaded from the server, so stock, balances and fees always reflect server-side rules.
+
+## Documents
+
+- [API.md](API.md) — every endpoint, auth, request/response examples
+- [DATABASE.md](DATABASE.md) — MongoDB collections, fields and relations
+- [DEPLOYMENT.md](DEPLOYMENT.md) — MongoDB Atlas + Vercel deployment steps and env vars
+- [USER_GUIDE.md](USER_GUIDE.md) — دليل المستخدم بالعربية لكل موديول
+
+## Demo accounts
+
+| Role | Email | Password |
+| --- | --- | --- |
+| Admin | admin@erp.local | admin123 |
+| Manager | manager@erp.local | manager123 |
+| Employee | employee@erp.local | employee123 |
+| Teacher | teacher@erp.local | teacher123 |
+
+## Future AI
+
+No AI features ship today and there are no fake AI buttons. AI features attach later on top of the same REST API and the dashboard/reports aggregates (`/api/dashboard`, `/api/reports/summary`) plus the `activity` collection, for example a smart assistant answering questions about company numbers, low-stock prediction, and automatic report summaries.
