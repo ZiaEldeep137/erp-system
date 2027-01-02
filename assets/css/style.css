@@ -304,3 +304,43 @@ input[type=color]{height:44px;padding:4px}
 .perm-banner{margin-bottom:16px;border-color:var(--accent2)}
 .perm-btn{min-height:44px;font-size:14px;padding:10px 16px;white-space:nowrap}
 @media (max-width:480px){.report-item{flex-basis:100%}.perm-btn{width:100%}}
+
+/* POS / ZATCA / AI assistant / fingerprint */
+.pos-layout{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr);gap:16px;align-items:start}
+.pos-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin-top:14px}
+.pos-product{display:flex;flex-direction:column;gap:3px;align-items:flex-start;text-align:start;background:var(--card2);border:1px solid var(--border);border-radius:14px;padding:12px;color:var(--text);cursor:pointer;min-height:96px}
+.pos-product:hover{border-color:var(--accent)}
+.pos-product span{font-size:12.5px;color:var(--muted)}
+.pos-product .pos-price{font-size:16px;font-weight:800;color:var(--accent)}
+.danger-text{color:#f87171!important}
+.pos-cart{position:sticky;top:14px}
+.pos-line{display:flex;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border)}
+.pos-line small{display:block;color:var(--muted)}
+.qty-ctrl{display:flex;gap:6px;align-items:center;flex:0 0 auto}
+.pos-checkout{width:100%;min-height:52px;font-size:16px;margin-top:14px}
+.pos-shift{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin-bottom:16px}
+.pos-shift-actions{display:flex;gap:8px;flex-wrap:wrap}
+.pos-shift-actions input{max-width:220px}
+.zatca-box{display:flex;gap:16px;align-items:center;margin-top:16px;border:1px solid var(--border);border-radius:14px;padding:14px;background:#fff;color:#111}
+.zatca-box .muted{color:#555}
+.zatca-qr{width:150px;height:150px;flex:0 0 auto;background:#fff}
+.zatca-code{word-break:break-all;font-size:11px;direction:ltr;text-align:left}
+.assistant-card{max-width:900px;margin:0 auto}
+.assistant-chips{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+.chip{border:1px solid var(--border);background:var(--card2);color:var(--text);border-radius:999px;padding:8px 14px;cursor:pointer}
+.chip:hover{border-color:var(--accent)}
+.assistant-log{display:flex;flex-direction:column;gap:10px;max-height:52vh;overflow:auto;padding:6px 2px}
+.assistant-msg{white-space:pre-wrap;word-break:break-word;border-radius:16px;padding:12px 14px;max-width:88%;line-height:1.7}
+.assistant-msg.bot{background:var(--card2);border:1px solid var(--border);align-self:flex-start}
+.assistant-msg.user{background:var(--accent);color:#fff;align-self:flex-end}
+.assistant-form{display:flex;gap:8px;margin-top:14px}
+.assistant-form input{flex:1;min-width:0}
+.fp-key{white-space:pre-wrap;word-break:break-word;direction:ltr;text-align:left;background:var(--card2);border:1px solid var(--border);border-radius:12px;padding:12px;margin-top:12px;font-size:12.5px}
+.fp-key:empty{display:none}
+@media(max-width:900px){.pos-layout{grid-template-columns:minmax(0,1fr)}.pos-cart{position:static}}
+@media(max-width:480px){
+.pos-grid{grid-template-columns:repeat(auto-fill,minmax(128px,1fr))}
+.assistant-msg{max-width:96%}
+.zatca-box{flex-direction:column;align-items:flex-start}
+.pos-shift-actions,.pos-shift-actions input,.pos-shift-actions .btn{width:100%;max-width:none}
+}

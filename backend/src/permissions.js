@@ -2,6 +2,9 @@ const MODULES = [
   "dashboard", "products", "categories", "warehouses", "stockMovements", "customers", "sales",
   "suppliers", "purchases", "employees", "departments", "attendance", "payroll", "tasks",
   "projects", "students", "teachers", "classes", "grades", "fees", "expenses", "revenues", "accounts", "journal",
+  "pos", "assistant", "fingerprint",
+  "contracts", "progressBillings", "subcontractors", "siteExpenses",
+  "reProjects", "reUnits", "reReservations", "rePayments", "reInvestors",
   "reports", "users", "settings", "activity", "platform"
 ];
 
@@ -10,16 +13,22 @@ const ACTIONS = ["view", "create", "edit", "delete"];
 const MODULE_GROUPS = {
   overview: ["dashboard", "activity"],
   inventory: ["products", "categories", "warehouses", "stockMovements"],
-  sales: ["customers", "sales"],
+  sales: ["customers", "sales", "pos"],
   purchases: ["suppliers", "purchases"],
   hr: ["employees", "departments", "attendance", "payroll", "tasks", "projects"],
   school: ["students", "teachers", "classes", "grades", "fees"],
   accounting: ["expenses", "revenues", "accounts", "journal"],
   reports: ["reports"],
+  contracting: ["contracts", "progressBillings", "subcontractors", "siteExpenses"],
+  realestate: ["reProjects", "reUnits", "reReservations", "rePayments", "reInvestors"],
+  smart: ["assistant", "fingerprint"],
   admin: ["users", "settings"]
 };
 
-const CORE = ["dashboard", "employees", "departments", "attendance", "payroll", "tasks", "expenses", "revenues", "accounts", "journal", "reports", "users", "settings", "activity"];
+const CORE = ["dashboard", "employees", "departments", "attendance", "payroll", "tasks", "expenses", "revenues", "accounts", "journal", "reports", "users", "settings", "activity", "assistant", "fingerprint"];
+const POS = ["pos"];
+const CONTRACTING = ["contracts", "progressBillings", "subcontractors", "siteExpenses"];
+const REALESTATE = ["reProjects", "reUnits", "reReservations", "rePayments", "reInvestors"];
 const INVENTORY = ["products", "categories", "warehouses", "stockMovements"];
 const SALES = ["customers", "sales"];
 const PURCHASES = ["suppliers", "purchases"];
@@ -35,28 +44,28 @@ function preset() {
 }
 
 const ACTIVITIES = {
-  trade: { labelAr: "تجارة عامة", labelEn: "General Trade", icon: "🏬", modules: preset(CORE, INVENTORY, SALES, PURCHASES, ["projects"]), suggestedRoles: ["admin", "manager", "accountant", "sales", "warehouse", "hr", "employee"] },
-  retail: { labelAr: "تجارة تجزئة / محل", labelEn: "Retail / Shop", icon: "🛍️", modules: preset(CORE, INVENTORY, SALES, PURCHASES), suggestedRoles: ["admin", "manager", "sales", "warehouse", "accountant", "employee"] },
-  wholesale: { labelAr: "تجارة جملة وتوزيع", labelEn: "Wholesale & Distribution", icon: "🚚", modules: preset(CORE, INVENTORY, SALES, PURCHASES, ["projects"]), suggestedRoles: ["admin", "manager", "sales", "warehouse", "accountant", "hr"] },
+  trade: { labelAr: "تجارة عامة", labelEn: "General Trade", icon: "🏬", modules: preset(CORE, INVENTORY, SALES, PURCHASES, POS, ["projects"]), suggestedRoles: ["admin", "manager", "accountant", "sales", "warehouse", "hr", "employee"] },
+  retail: { labelAr: "تجارة تجزئة / محل", labelEn: "Retail / Shop", icon: "🛍️", modules: preset(CORE, INVENTORY, SALES, PURCHASES, POS), suggestedRoles: ["admin", "manager", "sales", "warehouse", "accountant", "employee"] },
+  wholesale: { labelAr: "تجارة جملة وتوزيع", labelEn: "Wholesale & Distribution", icon: "🚚", modules: preset(CORE, INVENTORY, SALES, PURCHASES, POS, ["projects"]), suggestedRoles: ["admin", "manager", "sales", "warehouse", "accountant", "hr"] },
   services: { labelAr: "خدمات", labelEn: "Services", icon: "🧰", modules: preset(CORE, SALES, ["projects"]), suggestedRoles: ["admin", "manager", "accountant", "hr", "employee"] },
   software: { labelAr: "برمجيات وتقنية", labelEn: "Software & IT", icon: "💻", modules: preset(CORE, SALES, ["projects"]), suggestedRoles: ["admin", "manager", "accountant", "hr", "employee"] },
   school: { labelAr: "مدرسة", labelEn: "School", icon: "🏫", modules: preset(CORE, SCHOOL), suggestedRoles: ["admin", "manager", "teacher", "accountant", "hr", "employee"] },
   training_center: { labelAr: "مركز تدريب / أكاديمية", labelEn: "Training Center", icon: "🎓", modules: preset(CORE, SCHOOL, SALES), suggestedRoles: ["admin", "manager", "teacher", "sales", "accountant", "hr"] },
   clinic: { labelAr: "عيادة / مركز طبي", labelEn: "Clinic / Medical Center", icon: "🩺", modules: preset(CORE, INVENTORY, SALES, PURCHASES, ["projects"]), suggestedRoles: ["admin", "manager", "accountant", "hr", "sales", "warehouse", "employee"] },
-  restaurant: { labelAr: "مطعم", labelEn: "Restaurant", icon: "🍽️", modules: preset(CORE, INVENTORY, SALES, PURCHASES), suggestedRoles: ["admin", "manager", "sales", "warehouse", "accountant", "hr", "employee"] },
-  cafe: { labelAr: "كافيه", labelEn: "Cafe", icon: "☕", modules: preset(CORE, INVENTORY, SALES, PURCHASES), suggestedRoles: ["admin", "manager", "sales", "warehouse", "accountant", "employee"] },
+  restaurant: { labelAr: "مطعم", labelEn: "Restaurant", icon: "🍽️", modules: preset(CORE, INVENTORY, SALES, PURCHASES, POS), suggestedRoles: ["admin", "manager", "sales", "warehouse", "accountant", "hr", "employee"] },
+  cafe: { labelAr: "كافيه", labelEn: "Cafe", icon: "☕", modules: preset(CORE, INVENTORY, SALES, PURCHASES, POS), suggestedRoles: ["admin", "manager", "sales", "warehouse", "accountant", "employee"] },
   factory: { labelAr: "مصنع / تصنيع", labelEn: "Factory / Manufacturing", icon: "🏭", modules: preset(CORE, INVENTORY, SALES, PURCHASES, ["projects"]), suggestedRoles: ["admin", "manager", "warehouse", "accountant", "hr", "sales", "employee"] },
-  construction: { labelAr: "مقاولات وإنشاءات", labelEn: "Construction", icon: "🏗️", modules: preset(CORE, ["products", "categories", "warehouses", "stockMovements"], SALES, PURCHASES, ["projects"]), suggestedRoles: ["admin", "manager", "accountant", "hr", "warehouse", "employee"] },
-  real_estate: { labelAr: "عقارات", labelEn: "Real Estate", icon: "🏠", modules: preset(CORE, SALES, ["projects"]), suggestedRoles: ["admin", "manager", "sales", "accountant", "hr", "employee"] },
+  construction: { labelAr: "مقاولات وإنشاءات", labelEn: "Construction", icon: "🏗️", modules: preset(CORE, ["products", "categories", "warehouses", "stockMovements"], SALES, PURCHASES, CONTRACTING, REALESTATE, ["projects"]), suggestedRoles: ["admin", "manager", "accountant", "hr", "warehouse", "employee"] },
+  real_estate: { labelAr: "عقارات وتطوير عقاري", labelEn: "Real Estate Development", icon: "🏠", modules: preset(CORE, SALES, REALESTATE, CONTRACTING, ["projects"]), suggestedRoles: ["admin", "manager", "sales", "accountant", "hr", "employee"] },
   logistics: { labelAr: "لوجستيات وشحن", labelEn: "Logistics & Shipping", icon: "📦", modules: preset(CORE, INVENTORY, SALES, PURCHASES, ["projects"]), suggestedRoles: ["admin", "manager", "warehouse", "sales", "accountant", "hr", "employee"] },
   agriculture: { labelAr: "زراعة", labelEn: "Agriculture", icon: "🌾", modules: preset(CORE, INVENTORY, SALES, PURCHASES, ["projects"]), suggestedRoles: ["admin", "manager", "warehouse", "sales", "accountant", "hr", "employee"] },
-  pharmacy: { labelAr: "صيدلية", labelEn: "Pharmacy", icon: "💊", modules: preset(CORE, INVENTORY, SALES, PURCHASES), suggestedRoles: ["admin", "manager", "sales", "warehouse", "accountant", "employee"] },
+  pharmacy: { labelAr: "صيدلية", labelEn: "Pharmacy", icon: "💊", modules: preset(CORE, INVENTORY, SALES, PURCHASES, POS), suggestedRoles: ["admin", "manager", "sales", "warehouse", "accountant", "employee"] },
   hotel: { labelAr: "فندق / ضيافة", labelEn: "Hotel / Hospitality", icon: "🏨", modules: preset(CORE, INVENTORY, SALES, PURCHASES, ["projects"]), suggestedRoles: ["admin", "manager", "sales", "accountant", "hr", "warehouse", "employee"] },
   gym: { labelAr: "جيم / نادي رياضي", labelEn: "Gym / Sports Club", icon: "🏋️", modules: preset(CORE, SALES, ["students", "teachers", "classes", "fees"]), suggestedRoles: ["admin", "manager", "sales", "teacher", "accountant", "hr", "employee"] },
   salon: { labelAr: "صالون تجميل", labelEn: "Beauty Salon", icon: "💇", modules: preset(CORE, ["products", "categories"], SALES, PURCHASES), suggestedRoles: ["admin", "manager", "sales", "accountant", "employee"] },
   law_office: { labelAr: "مكتب محاماة", labelEn: "Law Office", icon: "⚖️", modules: preset(CORE, SALES, ["projects"]), suggestedRoles: ["admin", "manager", "accountant", "hr", "employee"] },
   accounting_office: { labelAr: "مكتب محاسبة", labelEn: "Accounting Office", icon: "🧮", modules: preset(CORE, SALES, ["projects"]), suggestedRoles: ["admin", "manager", "accountant", "hr", "employee"] },
-  ecommerce: { labelAr: "تجارة إلكترونية", labelEn: "E-commerce", icon: "🛒", modules: preset(CORE, INVENTORY, SALES, PURCHASES, ["projects"]), suggestedRoles: ["admin", "manager", "sales", "warehouse", "accountant", "hr", "employee"] },
+  ecommerce: { labelAr: "تجارة إلكترونية", labelEn: "E-commerce", icon: "🛒", modules: preset(CORE, INVENTORY, SALES, PURCHASES, POS, ["projects"]), suggestedRoles: ["admin", "manager", "sales", "warehouse", "accountant", "hr", "employee"] },
   general: { labelAr: "نشاط عام / كل الموديولات", labelEn: "General / All Modules", icon: "🌐", modules: ALL_MODULES.slice(), suggestedRoles: ["admin", "manager", "hr", "accountant", "sales", "warehouse", "teacher", "employee"] },
   all: { labelAr: "كل الأنشطة", labelEn: "All Activities", icon: "🌐", modules: ALL_MODULES.slice(), suggestedRoles: ["admin", "manager", "hr", "accountant", "sales", "warehouse", "teacher", "employee"] }
 };
@@ -78,32 +87,32 @@ const PERMISSIONS = {
     ["view", "create", "edit"]
   ),
   hr: grant(
-    grant({}, ["dashboard", "projects"], ["view"]),
-    ["employees", "departments", "attendance", "payroll", "tasks", "activity"],
+    grant({}, ["dashboard", "projects", "assistant"], ["view"]),
+    ["employees", "departments", "attendance", "payroll", "tasks", "activity", "fingerprint"],
     ACTIONS
   ),
   accountant: grant(
-    grant({}, ["dashboard", "products", "categories", "warehouses", "stockMovements", "fees"], ["view"]),
-    ["customers", "sales", "suppliers", "purchases", "expenses", "revenues", "accounts", "journal", "reports", "activity"],
+    grant({}, ["dashboard", "products", "categories", "warehouses", "stockMovements", "fees", "assistant", "pos"], ["view"]),
+    ["customers", "sales", "suppliers", "purchases", "expenses", "revenues", "accounts", "journal", "reports", "activity", "contracts", "progressBillings", "subcontractors", "siteExpenses", "reProjects", "reUnits", "reReservations", "rePayments", "reInvestors"],
     ACTIONS
   ),
   sales: grant(
-    grant({}, ["dashboard", "products", "categories", "warehouses"], ["view"]),
-    ["customers", "sales", "tasks", "activity"],
+    grant({}, ["dashboard", "products", "categories", "warehouses", "assistant", "reUnits", "reProjects"], ["view"]),
+    ["customers", "sales", "tasks", "activity", "pos", "reReservations", "rePayments"],
     ["view", "create", "edit"]
   ),
   warehouse: grant(
-    grant({}, ["dashboard", "suppliers", "purchases", "sales"], ["view"]),
+    grant({}, ["dashboard", "suppliers", "purchases", "sales", "assistant", "pos"], ["view"]),
     ["products", "categories", "warehouses", "stockMovements", "tasks", "activity"],
     ACTIONS
   ),
   teacher: grant(
-    grant({}, ["dashboard", "students", "teachers", "classes"], ["view"]),
+    grant({}, ["dashboard", "students", "teachers", "classes", "assistant"], ["view"]),
     ["grades", "fees", "attendance", "tasks", "activity"],
     ["view", "create", "edit"]
   ),
   employee: grant(
-    grant({}, ["dashboard", "products", "customers", "sales", "attendance"], ["view"]),
+    grant({}, ["dashboard", "products", "customers", "sales", "attendance", "assistant"], ["view"]),
     ["tasks", "activity"],
     ["view", "create", "edit"]
   )
@@ -130,16 +139,22 @@ const CAPABILITIES = {
   "data.reset": { module: "settings", labelAr: "إعادة تعيين بيانات الشركة", labelEn: "Reset company data" },
   "accounting.manual_journal": { module: "journal", labelAr: "إنشاء قيود يومية يدوية", labelEn: "Create manual journal entries" },
   "accounting.manage_accounts": { module: "accounts", labelAr: "إدارة دليل الحسابات", labelEn: "Manage chart of accounts" },
+  "pos.shift_close": { module: "pos", labelAr: "فتح وإغلاق ورديات نقطة البيع", labelEn: "Open/close POS shifts" },
+  "pos.discount": { module: "pos", labelAr: "خصم في نقطة البيع", labelEn: "POS discounts" },
+  "fingerprint.import": { module: "fingerprint", labelAr: "استيراد بصمات الحضور", labelEn: "Import fingerprint attendance" },
+  "fingerprint.devices": { module: "fingerprint", labelAr: "إدارة أجهزة البصمة ومفتاح الربط", labelEn: "Manage fingerprint devices & API key" },
+  "contracts.billing": { module: "progressBillings", labelAr: "اعتماد المستخلصات", labelEn: "Approve progress billings" },
+  "realestate.reserve": { module: "reReservations", labelAr: "حجز وبيع الوحدات", labelEn: "Reserve/sell units" },
   "platform.companies": { module: "platform", labelAr: "إدارة شركات المنصة (مالك المنصة فقط)", labelEn: "Manage platform companies (owner only)" }
 };
 
 const CAPABILITY_DEFAULTS = {
   superadmin: ["platform.companies"],
   admin: Object.keys(CAPABILITIES).filter((c) => c !== "platform.companies"),
-  manager: ["accounting.manual_journal", "accounting.manage_accounts", "reports.export", "reports.print", "sales.discount", "sales.delete_invoice", "sales.view_cost", "purchases.approve", "inventory.adjust_stock", "payroll.view_salaries", "employees.view_salary", "attendance.approve", "fees.discount", "users.manage", "users.reset_password", "data.export"],
-  hr: ["reports.export", "reports.print", "payroll.view_salaries", "employees.view_salary", "attendance.approve"],
+  manager: ["pos.shift_close", "pos.discount", "fingerprint.import", "fingerprint.devices", "contracts.billing", "realestate.reserve", "accounting.manual_journal", "accounting.manage_accounts", "reports.export", "reports.print", "sales.discount", "sales.delete_invoice", "sales.view_cost", "purchases.approve", "inventory.adjust_stock", "payroll.view_salaries", "employees.view_salary", "attendance.approve", "fees.discount", "users.manage", "users.reset_password", "data.export"],
+  hr: ["reports.export", "reports.print", "payroll.view_salaries", "employees.view_salary", "attendance.approve", "fingerprint.import"],
   accountant: ["accounting.manual_journal", "accounting.manage_accounts", "reports.export", "reports.print", "sales.discount", "sales.view_cost", "purchases.approve", "payroll.view_salaries", "employees.view_salary", "fees.discount", "data.export"],
-  sales: ["reports.print", "sales.discount"],
+  sales: ["reports.print", "sales.discount", "pos.discount", "realestate.reserve"],
   warehouse: ["reports.print", "inventory.adjust_stock", "sales.view_cost"],
   teacher: ["reports.print"],
   employee: []
@@ -151,7 +166,9 @@ const REPORT_CATEGORIES = {
   inventory: { labelAr: "مخزون", labelEn: "Inventory" },
   accounting: { labelAr: "حسابات", labelEn: "Accounting" },
   hr: { labelAr: "موارد بشرية", labelEn: "Human Resources" },
-  school: { labelAr: "مدرسة", labelEn: "School" }
+  school: { labelAr: "مدرسة", labelEn: "School" },
+  contracting: { labelAr: "مقاولات", labelEn: "Contracting" },
+  realestate: { labelAr: "تطوير عقاري", labelEn: "Real Estate" }
 };
 
 const REPORT_TYPES = {
@@ -179,6 +196,9 @@ const REPORT_TYPES = {
   trial_balance: { category: "accounting", labelAr: "ميزان المراجعة", labelEn: "Trial Balance", icon: "⚖️", primaryModule: "accounts", requires: { modules: { accounts: "view", journal: "view" } } },
   income_statement: { category: "accounting", labelAr: "قائمة الدخل", labelEn: "Income Statement", icon: "🧮", primaryModule: "journal", requires: { modules: { journal: "view", accounts: "view" } } },
   balance_sheet: { category: "accounting", labelAr: "الميزانية العمومية", labelEn: "Balance Sheet", icon: "🏦", primaryModule: "accounts", requires: { modules: { accounts: "view", journal: "view" } } },
+  pos_sales: { category: "sales", labelAr: "مبيعات نقاط البيع والورديات", labelEn: "POS Sales & Shifts", icon: "🛎️", primaryModule: "pos", requires: { modules: { pos: "view", sales: "view" } } },
+  contracting: { category: "contracting", labelAr: "المقاولات: قيمة العقود والمستخلصات والتكاليف", labelEn: "Contracting: Value, Billings & Costs", icon: "🏗️", primaryModule: "contracts", requires: { modules: { contracts: "view" } } },
+  realestate: { category: "realestate", labelAr: "التطوير العقاري: الوحدات والأقساط", labelEn: "Real Estate: Units & Installments", icon: "🏠", primaryModule: "reUnits", requires: { modules: { reUnits: "view" } } },
   account_statement: { category: "accounting", labelAr: "كشف حساب", labelEn: "Account Statement", icon: "🧾", primaryModule: "accounts", requires: { modules: { accounts: "view", journal: "view" } } }
 };
 

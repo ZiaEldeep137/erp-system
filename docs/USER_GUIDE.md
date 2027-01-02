@@ -127,3 +127,14 @@
 - **Journal Entries (قيود اليومية):** every sale, purchase, expense, revenue, payroll, fee accrual/collection, and stock adjustment posts an automatic balanced entry (debit = credit) showing its source document and direction, e.g. من ح/ العملاء إلى ح/ إيرادات المبيعات. Filter by date/source/account, open an entry to see its lines, or create a manual entry (unbalanced entries are rejected).
 - **Where does revenue come from?** Sales revenue from sales invoices, fees revenue from student fees, and manually recorded revenues must state their source; the Revenues page breaks revenue down by source with its direction.
 - **Accounting reports:** journal, general ledger, trial balance, income statement, balance sheet, and account statement in the Reports Center — accountant/admin/manager only, each with View / Save CSV / Print.
+
+
+## نقاط البيع والهيئة والمساعد والبصمة والمقاولات والعقارات
+
+- **نقاط البيع POS:** افتح وردية بالكاش الافتتاحي، ابحث بالاسم أو الباركود أو SKU (Enter يضيف الباركود المطابق)، عدّل الكميات والخصم والضريبة، اختر كاش/بطاقة واكتب المدفوع ليظهر الباقي، ثم «إتمام البيع» لطباعة الإيصال. المخزون والفاتورة والقيد المحاسبي يتحدثون تلقائياً. آخر اليوم أغلق الوردية بالكاش الفعلي ليظهر الفرق.
+- **الربط مع الهيئة ZATCA:** من الإعدادات اكتب الرقم الضريبي والسجل التجاري وفعّل ZATCA واختر نوع الفاتورة الافتراضي (مبسطة/قياسية)، واكتب الرقم الضريبي للعميل عند الحاجة. كل فاتورة بيع سيظهر عليها QR متوافق مع المرحلة الأولى. المرحلة الثانية (الربط والاعتماد) تحتاج شهادات تأهيل من الهيئة لكل شركة.
+- **المساعد الذكي:** اسأله بالعربي أو الإنجليزي عن مبيعات النهاردة، المنتجات اللي قربت تخلص، أفضل العملاء، صافي الربح، الحضور، مبيعات نقطة البيع، حالة المقاولات، أو الوحدات والأقساط — وبيجاوب من بيانات شركتك وحسب صلاحيات حسابك.
+- **البصمة والحضور:** اكتب رقم بصمة كل موظف في بياناته، سجّل أجهزة البصمة، واستورد ملف CSV من الجهاز (ZKTeco وغيره) أو سجّل دخول/خروج يدوياً. للربط المباشر ولّد مفتاح API لبرنامج وسيط على نفس شبكة الجهاز يبعت البصمات للنظام؛ السحب المباشر من الجهاز يحتاج الوسيط ده لأنه على شبكة محلية.
+- **المقاولات:** أنشئ العقد بقيمته ونسبة الاحتجاز وبنود BOQ، سجّل المستخلصات (الاحتجاز والصافي تلقائياً)، مقاولي الباطن، ومصروفات المواقع، وتابع تقرير المقاولات: قيمة العقد مقابل المستخلصات والتكاليف والهامش.
+- **التطوير العقاري:** أنشئ المشروع والوحدات وحالتها، احجز وحدة بالمقدم وعدد الأقساط، سجّل دفعات الأقساط، وتابع حصص المستثمرين وتقرير العقارات (المحصّل والمتبقي والمستحق).
+- شركة تجريبية للمقاولات والعقارات: construction@erp.local / construction123.

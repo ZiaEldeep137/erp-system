@@ -83,6 +83,13 @@ window.ERP_API = (function () {
       if (account) q.push("account=" + encodeURIComponent(account));
       return request("GET", "/api/reports/" + encodeURIComponent(type) + (q.length ? "?" + q.join("&") : ""));
     },
-    importData: function (data) { return request("POST", "/api/admin/import", data); }
+    importData: function (data) { return request("POST", "/api/admin/import", data); },
+    posCheckout: function (data) { return request("POST", "/api/pos/checkout", data); },
+    posOpenShift: function (data) { return request("POST", "/api/pos/shifts/open", data); },
+    posCloseShift: function (id, data) { return request("POST", "/api/pos/shifts/" + encodeURIComponent(id) + "/close", data); },
+    assistantAsk: function (question, lang) { return request("POST", "/api/assistant/ask", { question: question, lang: lang }); },
+    fingerprintImport: function (rows) { return request("POST", "/api/fingerprint/import", { rows: rows }); },
+    fingerprintPunch: function (data) { return request("POST", "/api/fingerprint/punch", data); },
+    fingerprintApiKey: function () { return request("POST", "/api/fingerprint/api-key", {}); }
   };
 })();

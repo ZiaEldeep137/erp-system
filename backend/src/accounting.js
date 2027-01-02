@@ -24,7 +24,12 @@ const DEFAULT_ACCOUNTS = [
   ["5040", "مصروفات مرافق", "Utilities Expense", "expense", "debit"],
   ["5050", "مصروفات تسويق", "Marketing Expense", "expense", "debit"],
   ["5060", "تسويات مخزون", "Inventory Adjustment", "expense", "debit"],
-  ["5090", "مصروفات أخرى", "Other Expenses", "expense", "debit"]
+  ["5090", "مصروفات أخرى", "Other Expenses", "expense", "debit"],
+  ["2050", "احتجاز مستخلصات مستحق", "Retention Payable", "liability", "credit"],
+  ["2060", "دفعات مقدمة من العملاء", "Customer Advances", "liability", "credit"],
+  ["4070", "إيرادات مقاولات", "Contracting Revenue", "revenue", "credit"],
+  ["4080", "إيرادات تطوير عقاري", "Real Estate Revenue", "revenue", "credit"],
+  ["5070", "تكاليف مواقع ومشاريع", "Site & Project Costs", "expense", "debit"]
 ].map(([code, nameAr, nameEn, type, normalBalance]) => ({
   code, nameAr, nameEn, name: nameAr, type, normalBalance, isSystem: true
 }));
@@ -258,10 +263,63 @@ async function entrySpecsFor(collection, doc, companyId) {
       }
     }
   }
+  if (collection === "progressBillings") {
+    const contract = doc.contractId ? await models.contracts.findOne({ _id: doc.contractId, companyId }).lean() : null;
+    const amount = Number(doc.amount) || 0;
+    const retention = Number(doc.retention) || 0;
+    const net = Number(doc.net !== undefined ? doc.net : amount - retention) || 0;
+    const paid = doc.status === "paid";
+    specs.push({
+      date: doc.date, sourceType: "progressBillings", sourceId: id, sourceRef: doc.number || "",
+      description: "مستخلص أعمال " + (doc.number || "") + (contract ? " — عقد: " + contract.name : "") + (paid ? " (محصّل)" : " (مستحق)"),
+      lines: [
+        [paid ? "1010" : "1030", net, 0, paid ? "تحصيل صافي المستخلص" : "صافي مستخلص مستحق على العميل"],
+        ["2050", retention, 0, "احتجاز ضمان أعمال"],
+        ["4070", 0, amount, "إيراد مقاولات عن أعمال منفذة"]
+      ]
+    });
+  }
+  if (collection === "siteExpenses") {
+    const contract = doc.contractId ? await models.contracts.findOne({ _id: doc.contractId, companyId }).lean() : null;
+    specs.push({
+      date: doc.date, sourceType: "siteExpenses", sourceId: id, sourceRef: doc.category || "",
+      description: "مصروف موقع: " + (doc.title || "") + (contract ? " — عقد: " + contract.name : ""),
+      lines: [
+        ["5070", doc.amount || 0, 0, doc.title || "تكلفة موقع"],
+        [paymentAccountCode(doc.paymentMethod), 0, doc.amount || 0, "سداد مصروف الموقع"]
+      ]
+    });
+  }
+  if (collection === "rePayments") {
+    const paidAmount = Number(doc.paidAmount) || 0;
+    if (paidAmount > 0) {
+      specs.push({
+        date: doc.date || doc.dueDate, sourceType: "rePayments", sourceId: id, sourceRef: doc.customerName || "",
+        description: "تحصيل قسط وحدة عقارية" + (doc.customerName ? " — " + doc.customerName : ""),
+        lines: [
+          [paymentAccountCode(doc.method), paidAmount, 0, "تحصيل قسط"],
+          ["4080", 0, paidAmount, "إيراد تطوير عقاري محصّل"]
+        ]
+      });
+    }
+  }
+  if (collection === "reReservations") {
+    const down = Number(doc.downPayment) || 0;
+    if (down > 0) {
+      specs.push({
+        date: doc.date, sourceType: "reReservations", sourceId: id, sourceRef: doc.customerName || "",
+        description: "مقدم حجز وحدة عقارية" + (doc.customerName ? " — " + doc.customerName : ""),
+        lines: [
+          ["1010", down, 0, "تحصيل مقدم حجز"],
+          ["2060", 0, down, "دفعة مقدمة من العميل"]
+        ]
+      });
+    }
+  }
   return specs;
 }
 
-const JOURNAL_SOURCE_COLLECTIONS = ["sales", "purchases", "expenses", "revenues", "payroll", "students", "fees", "stockMovements"];
+const JOURNAL_SOURCE_COLLECTIONS = ["sales", "purchases", "expenses", "revenues", "payroll", "students", "fees", "stockMovements", "progressBillings", "siteExpenses", "rePayments", "reReservations"];
 
 let entrySeq = 0;
 function newEntryId() {

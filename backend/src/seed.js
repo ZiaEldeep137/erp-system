@@ -146,10 +146,29 @@ async function migrateExisting() {
     const enabled = (!c.enabledModules || !c.enabledModules.length)
       ? (ACTIVITY_MODULES[c.activity] || ACTIVITY_MODULES.all).slice()
       : c.enabledModules.slice();
-    for (const m of ["accounts", "journal"]) if (!enabled.includes(m)) enabled.push(m);
+    const presetModules = ACTIVITY_MODULES[c.activity] || ACTIVITY_MODULES.all;
+    for (const m of ["accounts", "journal", "assistant", "fingerprint"]) if (!enabled.includes(m)) enabled.push(m);
+    for (const m of ["pos", "contracts", "progressBillings", "subcontractors", "siteExpenses",
+      "reProjects", "reUnits", "reReservations", "rePayments", "reInvestors"]) {
+      if (presetModules.includes(m) && !enabled.includes(m)) enabled.push(m);
+    }
     await models.companies.updateOne({ _id: c._id }, { $set: { enabledModules: enabled } });
     await ensureChart(c._id);
     await migrateAccounting(c._id);
+  }
+  // Demo construction/real-estate company (added with POS/ZATCA/AI/fingerprint release)
+  const constructionCompany = await models.companies.findById("comp-construction");
+  if (!constructionCompany) {
+    const seed = buildSeed.buildMultiSeed();
+    const companyDoc = seed.companies.find((c) => c.id === "comp-construction");
+    if (companyDoc) {
+      const doc = { ...companyDoc, _id: companyDoc.id, enabledModules: ACTIVITY_MODULES[companyDoc.activity] || ACTIVITY_MODULES.all };
+      delete doc.id;
+      await models.companies.create(doc);
+      await insertDataset(seed.datasets["comp-construction"], "comp-construction");
+      await ensureChart("comp-construction");
+      await migrateAccounting("comp-construction");
+    }
   }
   await ensureSuperadmin();
   if (migrated) await ensureDemoCompanyUsers(company._id);
@@ -175,6 +194,7 @@ async function resetCompanyData(companyId) {
   if (!data) {
     if (company.activity === "school") data = buildSeed.buildSchoolSeed();
     else if (company.activity === "services") data = buildSeed.buildServicesSeed();
+    else if (company.activity === "construction" || company.activity === "real_estate") data = buildSeed.buildConstructionSeed();
     else data = buildSeed();
     Object.keys(data).forEach((key) => {
       if (Array.isArray(data[key])) {

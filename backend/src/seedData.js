@@ -26,7 +26,7 @@ function buildTradeSeed() {
     ["سماعات بلوتوث Sony", "HDP-014", 0, 3200, 2400, 3, 1]
   ];
   var products = prodData.map(function (p) {
-    return { id: id("prd"), name: p[0], sku: p[1], categoryId: categories[p[2]].id, price: p[3], cost: p[4], stock: p[5], warehouseId: warehouses[p[6]].id };
+    return { id: id("prd"), name: p[0], sku: p[1], barcode: "622" + String(1000000000 + seq), categoryId: categories[p[2]].id, price: p[3], cost: p[4], stock: p[5], warehouseId: warehouses[p[6]].id };
   });
   var custData = [
     ["محمود عبد الرحمن", "شركة النيل للتجارة", "01001234567", "mahmoud@nile-trade.com", "الجيزة"],
@@ -308,17 +308,96 @@ function buildSchoolSeed() {
   data.activity = [{ id: "sch-act-1", text: "تم إنشاء مدرسة النور التجريبية", date: new Date().toISOString().slice(0, 10), user: "النظام" }];
   return data;
 }
+
+function buildConstructionSeed() {
+  var base = buildTradeSeed();
+  var data = remapIds(base, "con-");
+  function dAgo(n) { var d = new Date(); d.setDate(d.getDate() - n); return d.toISOString().slice(0, 10); }
+  function dAhead(n) { var d = new Date(); d.setDate(d.getDate() + n); return d.toISOString().slice(0, 10); }
+  data.settings = { companyName: "شركة الأفق للمقاولات والتطوير العقاري", currency: "EGP", taxRate: 14, theme: "dark", whatsapp: "", vatNumber: "300123456700003", commercialRegister: "1010123456", zatcaEnabled: true, defaultInvoiceType: "standard" };
+  data.users = [
+    { id: "con-u-admin", name: "مهندس كريم سامي", email: "construction@erp.local", password: "construction123", role: "admin", phone: "", avatar: "", title: "مدير الشركة", department: "الإدارة" },
+    { id: "con-u-accountant", name: "أستاذة نجلاء حسن", email: "accountant@construction.erp.local", password: "account123", role: "accountant", phone: "", avatar: "", title: "محاسبة مشاريع", department: "المحاسبة" },
+    { id: "con-u-hr", name: "أستاذ وليد عمر", email: "hr@construction.erp.local", password: "hr123", role: "hr", phone: "", avatar: "", title: "موارد بشرية", department: "الموارد البشرية" }
+  ];
+  ["classes", "students", "teachers", "grades", "fees"].forEach(function (key) { data[key] = []; });
+  data.employees = data.employees.slice(0, 8).map(function (e, i) { e.fingerprintId = String(1001 + i); return e; });
+  data.attendance = data.attendance.filter(function (a) { return data.employees.some(function (e) { return e.id === a.employeeId; }); });
+  data.payroll = data.payroll.filter(function (a) { return data.employees.some(function (e) { return e.id === a.employeeId; }); });
+  data.contracts = [
+    { id: "con-contract-1", name: "برج سكني — التجمع الخامس", client: "شركة النيل للتطوير", contractValue: 48000000, retentionRate: 5, status: "active", startDate: dAgo(180), endDate: dAhead(240), progress: 42,
+      boq: [
+        { item: "أعمال حفر وردم", qty: 12000, unit: "م3", price: 450 },
+        { item: "خرسانة مسلحة قواعد وأعمدة", qty: 8500, unit: "م3", price: 3200 },
+        { item: "مباني طوب", qty: 26000, unit: "م2", price: 380 },
+        { item: "تشطيبات داخلية", qty: 14000, unit: "م2", price: 950 }
+      ] },
+    { id: "con-contract-2", name: "مستشفى خاص — العاصمة الإدارية", client: "مجموعة الشفاء الطبية", contractValue: 96000000, retentionRate: 10, status: "active", startDate: dAgo(90), endDate: dAhead(420), progress: 18,
+      boq: [
+        { item: "هيكل خرساني", qty: 16000, unit: "م3", price: 3400 },
+        { item: "أنظمة MEP", qty: 1, unit: "مقطوعية", price: 18000000 }
+      ] }
+  ];
+  data.progressBillings = [
+    { id: "con-bill-1", contractId: "con-contract-1", number: "مستخلص 1", date: dAgo(60), percent: 15, amount: 7200000, retention: 360000, net: 6840000, status: "paid" },
+    { id: "con-bill-2", contractId: "con-contract-1", number: "مستخلص 2", date: dAgo(20), percent: 27, amount: 5760000, retention: 288000, net: 5472000, status: "pending" },
+    { id: "con-bill-3", contractId: "con-contract-2", number: "مستخلص 1", date: dAgo(10), percent: 18, amount: 17280000, retention: 1728000, net: 15552000, status: "pending" }
+  ];
+  data.subcontractors = [
+    { id: "con-sub-1", name: "المتحدة لأعمال الحدادة", contractId: "con-contract-1", work: "حديد تسليح", amount: 6500000, paid: 4200000, phone: "01001112223", status: "active" },
+    { id: "con-sub-2", name: "النور للتشطيبات", contractId: "con-contract-1", work: "محارة ودهانات", amount: 4800000, paid: 1500000, phone: "01112223334", status: "active" }
+  ];
+  data.siteExpenses = [
+    { id: "con-site-1", contractId: "con-contract-1", title: "خرسانة جاهزة — دفعة مارس", category: "مواد بناء", amount: 2850000, date: dAgo(25), paymentMethod: "bank" },
+    { id: "con-site-2", contractId: "con-contract-1", title: "إيجار ونش برجي", category: "معدات", amount: 420000, date: dAgo(12), paymentMethod: "cash" },
+    { id: "con-site-3", contractId: "con-contract-2", title: "حديد تسليح", category: "مواد بناء", amount: 5100000, date: dAgo(8), paymentMethod: "bank" }
+  ];
+  data.reProjects = [
+    { id: "con-proj-1", name: "كمبوند الأفق ريزيدنس", location: "التجمع الخامس، القاهرة", status: "active", totalUnits: 6, startDate: dAgo(200), endDate: dAhead(300) }
+  ];
+  data.reUnits = [
+    { id: "con-unit-1", projectId: "con-proj-1", code: "A-101", type: "شقة", area: 145, price: 4350000, status: "sold", floor: "1" },
+    { id: "con-unit-2", projectId: "con-proj-1", code: "A-102", type: "شقة", area: 160, price: 4960000, status: "reserved", floor: "1" },
+    { id: "con-unit-3", projectId: "con-proj-1", code: "B-201", type: "شقة", area: 180, price: 5760000, status: "available", floor: "2" },
+    { id: "con-unit-4", projectId: "con-proj-1", code: "B-202", type: "دوبلكس", area: 260, price: 9100000, status: "available", floor: "2-3" },
+    { id: "con-unit-5", projectId: "con-proj-1", code: "C-301", type: "بنتهاوس", area: 320, price: 12800000, status: "available", floor: "3" },
+    { id: "con-unit-6", projectId: "con-proj-1", code: "S-01", type: "محل تجاري", area: 90, price: 7200000, status: "reserved", floor: "أرضي" }
+  ];
+  data.reReservations = [
+    { id: "con-res-1", unitId: "con-unit-1", customerName: "محمود عبد الرحمن", date: dAgo(90), downPayment: 870000, totalPrice: 4350000, installmentCount: 12, installmentValue: 290000, status: "sold" },
+    { id: "con-res-2", unitId: "con-unit-2", customerName: "سارة خليل", date: dAgo(30), downPayment: 496000, totalPrice: 4960000, installmentCount: 16, installmentValue: 279000, status: "reserved" }
+  ];
+  data.rePayments = [
+    { id: "con-pay-1", reservationId: "con-res-1", unitId: "con-unit-1", customerName: "محمود عبد الرحمن", dueDate: dAgo(60), amount: 290000, paidAmount: 290000, date: dAgo(59), status: "paid", method: "bank" },
+    { id: "con-pay-2", reservationId: "con-res-1", unitId: "con-unit-1", customerName: "محمود عبد الرحمن", dueDate: dAgo(30), amount: 290000, paidAmount: 290000, date: dAgo(28), status: "paid", method: "bank" },
+    { id: "con-pay-3", reservationId: "con-res-1", unitId: "con-unit-1", customerName: "محمود عبد الرحمن", dueDate: dAgo(2), amount: 290000, paidAmount: 0, date: "", status: "pending", method: "" },
+    { id: "con-pay-4", reservationId: "con-res-2", unitId: "con-unit-2", customerName: "سارة خليل", dueDate: dAhead(15), amount: 279000, paidAmount: 0, date: "", status: "pending", method: "" }
+  ];
+  data.reInvestors = [
+    { id: "con-inv-1", name: "مجموعة الأفق الاستثمارية", projectId: "con-proj-1", sharePercent: 60, invested: 30000000, returns: 4500000, phone: "" },
+    { id: "con-inv-2", name: "صندوق النيل العقاري", projectId: "con-proj-1", sharePercent: 40, invested: 20000000, returns: 3000000, phone: "" }
+  ];
+  data.fpDevices = [
+    { id: "con-fp-1", name: "جهاز بصمة الموقع الرئيسي", ip: "192.168.1.201", port: 4370, serial: "ZK-DEMO-001", location: "بوابة الموقع", status: "active" }
+  ];
+  data.posShifts = [];
+  data.activity = [{ id: "con-act-1", text: "تم إنشاء شركة المقاولات والتطوير العقاري التجريبية", date: dAgo(0), user: "النظام" }];
+  return data;
+}
+
 function buildMultiSeed() {
   var trade = buildTradeSeed();
   var services = buildServicesSeed();
   var school = buildSchoolSeed();
+  var construction = buildConstructionSeed();
   var ends = new Date(); ends.setFullYear(ends.getFullYear() + 1);
   var companies = [
     { id: "comp-trade", name: "شركة النور التجارية", slug: "alnoor-trade", logo: "", primaryColor: "#14b8a6", activity: "trade", plan: "pro", seatLimit: 25, subscriptionStatus: "active", subscriptionEndsAt: ends.toISOString().slice(0, 10), currency: "EGP", phone: "", email: "admin@erp.local", address: "القاهرة", createdBy: "superadmin@erp.local" },
     { id: "comp-services", name: "شركة الأفق للخدمات البرمجية", slug: "ofoq-services", logo: "", primaryColor: "#8b5cf6", activity: "services", plan: "basic", seatLimit: 15, subscriptionStatus: "trial", subscriptionEndsAt: ends.toISOString().slice(0, 10), currency: "EGP", phone: "", email: "services@erp.local", address: "القاهرة", createdBy: "superadmin@erp.local" },
-    { id: "comp-school", name: "مدرسة النور الدولية", slug: "alnoor-school", logo: "", primaryColor: "#f59e0b", activity: "school", plan: "pro", seatLimit: 30, subscriptionStatus: "active", subscriptionEndsAt: ends.toISOString().slice(0, 10), currency: "EGP", phone: "", email: "school@erp.local", address: "طرابلس", createdBy: "superadmin@erp.local" }
+    { id: "comp-school", name: "مدرسة النور الدولية", slug: "alnoor-school", logo: "", primaryColor: "#f59e0b", activity: "school", plan: "pro", seatLimit: 30, subscriptionStatus: "active", subscriptionEndsAt: ends.toISOString().slice(0, 10), currency: "EGP", phone: "", email: "school@erp.local", address: "طرابلس", createdBy: "superadmin@erp.local" },
+    { id: "comp-construction", name: "شركة الأفق للمقاولات والتطوير العقاري", slug: "ofoq-construction", logo: "", primaryColor: "#f97316", activity: "construction", plan: "pro", seatLimit: 25, subscriptionStatus: "active", subscriptionEndsAt: ends.toISOString().slice(0, 10), currency: "EGP", phone: "", email: "construction@erp.local", address: "القاهرة", createdBy: "superadmin@erp.local" }
   ];
-  var datasets = { "comp-trade": trade, "comp-services": services, "comp-school": school };
+  var datasets = { "comp-trade": trade, "comp-services": services, "comp-school": school, "comp-construction": construction };
   Object.keys(datasets).forEach(function (companyId) {
     var data = datasets[companyId];
     Object.keys(data).forEach(function (key) {
@@ -336,3 +415,4 @@ module.exports = buildTradeSeed;
 module.exports.buildMultiSeed = buildMultiSeed;
 module.exports.buildServicesSeed = buildServicesSeed;
 module.exports.buildSchoolSeed = buildSchoolSeed;
+module.exports.buildConstructionSeed = buildConstructionSeed;

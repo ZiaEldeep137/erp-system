@@ -9,6 +9,12 @@ const { models, COLLECTIONS } = require("./models");
 const { seedIfEmpty, resetCompanyData, importCompanyData } = require("./seed");
 const { MODULES, ACTIONS, ACTIVITIES, ACTIVITY_MODULES, COMPANY_ROLES, can, canCapability, canReport, allowedReports, REPORT_TYPES, sanitizeCustomPermissions, effectivePermissions, catalog } = require("./permissions");
 const { ensureChart, syncJournalForSource, removeJournalForSource, accountBalances, buildEntry, nextEntryNumber, newEntryId, round2 } = require("./accounting");
+const { zatcaQrBase64, assistantAnswer, normalizePunch } = require("./features");
+const QRCode = require("qrcode");
+
+// Collections whose permission module differs from the collection name.
+const COLLECTION_MODULE = { posShifts: "pos", fpDevices: "fingerprint" };
+function moduleForCollection(collection) { return COLLECTION_MODULE[collection] || collection; }
 
 const app = express();
 const JWT_SECRET = process.env.JWT_SECRET || "dev-secret-change-me";
@@ -295,9 +301,9 @@ async function getSettings(companyId) {
     logo: company ? company.logo || "" : "",
     primaryColor: company ? company.primaryColor || "#14b8a6" : "#14b8a6"
   };
-  if (!doc) return { ...base, companyId };
-  const { _id, createdAt, updatedAt, ...settings } = doc;
-  return { ...base, ...settings, companyId };
+  if (!doc) return { ...base, companyId, fpApiKeySet: false };
+  const { _id, createdAt, updatedAt, fpApiKeyHash, ...settings } = doc;
+  return { ...base, ...settings, companyId, fpApiKeySet: !!fpApiKeyHash };
 }
 
 app.get("/api/health", async (req, res) => {
@@ -665,7 +671,7 @@ app.get("/api/bootstrap", requireDb, auth, async (req, res) => {
     user: req.user
   };
   for (const collection of COLLECTIONS) {
-    if (!can(req.user, collection, "view", req.company)) {
+    if (!can(req.user, moduleForCollection(collection), "view", req.company)) {
       data[collection] = collection === "users" ? [req.user] : [];
       continue;
     }
@@ -741,11 +747,33 @@ function computeDerived(collection, doc) {
   }
   if (collection === "sales" || collection === "purchases") {
     const items = doc.items || [];
-    doc.subtotal = items.reduce((sum, i) => sum + (i.qty || 0) * (i.price || 0), 0);
+    doc.subtotal = round2(items.reduce((sum, i) => sum + (i.qty || 0) * (i.price || 0), 0));
     doc.discount = doc.discount || 0;
     doc.taxRate = doc.taxRate || 0;
-    doc.tax = Math.round((doc.subtotal - doc.discount) * doc.taxRate / 100);
-    doc.total = doc.subtotal - doc.discount + doc.tax;
+    doc.tax = round2((doc.subtotal - doc.discount) * doc.taxRate / 100);
+    doc.total = round2(doc.subtotal - doc.discount + doc.tax);
+  }
+  if (collection === "contracts") {
+    doc.boq = Array.isArray(doc.boq) ? doc.boq : [];
+    doc.boqTotal = round2(doc.boq.reduce((sum, i) => sum + (Number(i.qty) || 0) * (Number(i.price) || 0), 0));
+    if (!doc.contractValue && doc.boqTotal) doc.contractValue = doc.boqTotal;
+  }
+  if (collection === "progressBillings") {
+    doc.amount = round2(doc.amount);
+    doc.retention = round2(doc.retention);
+    doc.net = round2(doc.amount - doc.retention);
+  }
+  if (collection === "subcontractors") {
+    doc.remaining = round2((Number(doc.amount) || 0) - (Number(doc.paid) || 0));
+  }
+  if (collection === "reReservations") {
+    const rest = (Number(doc.totalPrice) || 0) - (Number(doc.downPayment) || 0);
+    if (doc.installmentCount > 0 && !doc.installmentValue) doc.installmentValue = round2(rest / doc.installmentCount);
+  }
+  if (collection === "rePayments") {
+    doc.paidAmount = round2(doc.paidAmount);
+    doc.remaining = round2((Number(doc.amount) || 0) - doc.paidAmount);
+    doc.status = doc.remaining <= 0 && doc.amount > 0 ? "paid" : (doc.paidAmount > 0 ? "partial" : "pending");
   }
   return doc;
 }
@@ -762,7 +790,14 @@ async function validateReferences(collection, doc, companyId) {
     tasks: [["assigneeId", "employees"], ["projectId", "projects"]],
     students: [["classId", "classes"]],
     grades: [["studentId", "students"]],
-    fees: [["studentId", "students"]]
+    fees: [["studentId", "students"]],
+    progressBillings: [["contractId", "contracts"]],
+    subcontractors: [["contractId", "contracts"]],
+    siteExpenses: [["contractId", "contracts"]],
+    reUnits: [["projectId", "reProjects"]],
+    reReservations: [["unitId", "reUnits"], ["customerId", "customers"]],
+    rePayments: [["reservationId", "reReservations"], ["unitId", "reUnits"]],
+    reInvestors: [["projectId", "reProjects"]]
   }[collection] || [];
   for (const [field, target] of refs) {
     if (doc[field]) {
@@ -886,12 +921,17 @@ async function buildReport(req, type) {
     return filterDate ? rows.filter(inRange) : rows;
   };
   const [sales, purchases, expenses, revenues, fees, attendanceAll, products, customers, suppliers,
-    employees, departments, payroll, tasksAll, stockMovements, warehouses, students, classes, grades, teachers] =
+    employees, departments, payroll, tasksAll, stockMovements, warehouses, students, classes, grades, teachers,
+    posShifts, contracts, progressBillings, subcontractors, siteExpenses,
+    reProjects, reUnits, reReservations, rePayments, reInvestors] =
     await Promise.all([
       load("sales", true), load("purchases", true), load("expenses", true), load("revenues", true),
       load("fees", true), load("attendance", true), load("products"), load("customers"), load("suppliers"),
       load("employees"), load("departments"), load("payroll", true), load("tasks", true),
-      load("stockMovements", true), load("warehouses"), load("students"), load("classes"), load("grades"), load("teachers")
+      load("stockMovements", true), load("warehouses"), load("students"), load("classes"), load("grades"), load("teachers"),
+      load("posShifts", true), load("contracts"), load("progressBillings", true), load("subcontractors"),
+      load("siteExpenses", true), load("reProjects"), load("reUnits"), load("reReservations", true),
+      load("rePayments", true), load("reInvestors")
     ]);
   const nameMap = (rows) => Object.fromEntries(rows.map((r) => [r._id, r.name || "—"]));
   const customerNames = nameMap(customers);
@@ -1116,6 +1156,68 @@ async function buildReport(req, type) {
       columns: [col("student", "الطالب", "Student"), col("class", "الفصل", "Class"), col("guardian", "ولي الأمر", "Guardian"), col("phone", "الهاتف", "Phone"), col("feesTotal", "إجمالي الرسوم", "Total Fees", true), col("feesPaid", "المدفوع", "Paid", true), col("remaining", "المتبقي", "Remaining", true), col("status", "حالة السداد", "Payment Status")],
       rows,
       chart: { labels: byClass.map((g) => g.key), values: byClass.map((g) => g.value) } };
+  }
+  if (type === "pos_sales") {
+    const posSales = sales.filter((s) => s.source === "pos");
+    const rows = posShifts.map((sh) => {
+      const shiftSales = posSales.filter((s) => s.shiftId === sh._id);
+      return {
+        number: sh.number || "", cashier: sh.cashier || "", openedAt: sh.openedAt || "", closedAt: sh.closedAt || "",
+        status: sh.status === "open" ? "مفتوحة" : "مغلقة",
+        salesCount: shiftSales.length, salesTotal: sum(shiftSales, "total"),
+        cashTotal: sum(shiftSales.filter((s) => s.paymentMethod === "cash"), "total"),
+        cardTotal: sum(shiftSales.filter((s) => s.paymentMethod === "card"), "total"),
+        openingCash: sh.openingCash || 0, expectedCash: sh.expectedCash || 0,
+        closingCash: sh.closingCash || 0, difference: sh.difference || 0
+      };
+    });
+    return { ...base,
+      summary: [card("مبيعات نقاط البيع", "POS Sales", sum(posSales, "total"), true), card("عدد العمليات", "Transactions", posSales.length), card("كاش", "Cash", sum(posSales.filter((s) => s.paymentMethod === "cash"), "total"), true), card("بطاقة", "Card", sum(posSales.filter((s) => s.paymentMethod === "card"), "total"), true)],
+      columns: [col("number", "الوردية", "Shift"), col("cashier", "الكاشير", "Cashier"), col("openedAt", "الفتح", "Opened"), col("closedAt", "الإغلاق", "Closed"), col("status", "الحالة", "Status"), col("salesCount", "عمليات", "Txns"), col("salesTotal", "المبيعات", "Sales", true), col("cashTotal", "كاش", "Cash", true), col("cardTotal", "بطاقة", "Card", true), col("difference", "فرق الكاش", "Cash Diff", true)],
+      rows,
+      chart: { labels: rows.map((r) => r.number), values: rows.map((r) => r.salesTotal), money: true } };
+  }
+  if (type === "contracting") {
+    const rows = contracts.map((c) => {
+      const billed = sum(progressBillings.filter((b) => b.contractId === c._id), "amount");
+      const retention = sum(progressBillings.filter((b) => b.contractId === c._id), "retention");
+      const siteCost = sum(siteExpenses.filter((e) => e.contractId === c._id), "amount");
+      const subCost = sum(subcontractors.filter((x) => x.contractId === c._id), "amount");
+      return {
+        contract: c.name, client: c.client || "", contractValue: c.contractValue || 0,
+        billed, billedPercent: c.contractValue ? Math.round(billed / c.contractValue * 100) : 0,
+        retention, siteCost, subcontractors: subCost,
+        totalCost: siteCost + subCost, margin: billed - siteCost - subCost,
+        remaining: (c.contractValue || 0) - billed, status: c.status || ""
+      };
+    });
+    return { ...base,
+      summary: [card("قيمة العقود", "Contract Value", sum(rows, "contractValue"), true), card("المستخلصات", "Billed", sum(rows, "billed"), true), card("إجمالي التكاليف", "Total Costs", sum(rows, "totalCost"), true), card("احتجاز", "Retention", sum(rows, "retention"), true)],
+      columns: [col("contract", "العقد", "Contract"), col("client", "العميل", "Client"), col("contractValue", "قيمة العقد", "Value", true), col("billed", "مستخلصات", "Billed", true), col("billedPercent", "نسبة الإنجاز %", "Billed %"), col("retention", "احتجاز", "Retention", true), col("siteCost", "مصروفات موقع", "Site Costs", true), col("subcontractors", "مقاولو باطن", "Subcontractors", true), col("margin", "هامش حتى الآن", "Margin So Far", true), col("remaining", "المتبقي من العقد", "Remaining", true)],
+      rows,
+      chart: { labels: rows.map((r) => r.contract), values: rows.map((r) => r.billed), money: true } };
+  }
+  if (type === "realestate") {
+    const projectNames = nameMap(reProjects);
+    const rows = reUnits.map((u) => {
+      const reservation = reReservations.find((r) => r.unitId === u._id && r.status !== "cancelled");
+      const unitPayments = rePayments.filter((pay) => pay.unitId === u._id || (reservation && pay.reservationId === reservation._id));
+      const collected = sum(unitPayments, "paidAmount") + (reservation ? (reservation.downPayment || 0) : 0);
+      const due = unitPayments.filter((pay) => (pay.paidAmount || 0) < (pay.amount || 0) && (pay.dueDate || "") <= new Date().toISOString().slice(0, 10));
+      return {
+        project: projectNames[u.projectId] || "—", unit: u.code || "", type: u.type || "", area: u.area || 0,
+        price: u.price || 0, status: { available: "متاحة", reserved: "محجوزة", sold: "مباعة" }[u.status] || u.status || "",
+        customer: reservation ? (reservation.customerName || customerNames[reservation.customerId] || "") : "",
+        collected, remaining: (u.price || 0) - collected,
+        dueInstallments: due.length,
+        dueAmount: due.reduce((a, pay) => a + ((pay.amount || 0) - (pay.paidAmount || 0)), 0)
+      };
+    });
+    return { ...base,
+      summary: [card("الوحدات", "Units", rows.length), card("متاحة", "Available", reUnits.filter((u) => u.status === "available").length), card("مباعة", "Sold", reUnits.filter((u) => u.status === "sold").length), card("المحصّل", "Collected", sum(rows, "collected"), true), card("أقساط مستحقة", "Due Installments", sum(rows, "dueAmount"), true)],
+      columns: [col("project", "المشروع", "Project"), col("unit", "الوحدة", "Unit"), col("type", "النوع", "Type"), col("area", "المساحة", "Area"), col("price", "السعر", "Price", true), col("status", "الحالة", "Status"), col("customer", "العميل", "Customer"), col("collected", "المحصّل", "Collected", true), col("remaining", "المتبقي", "Remaining", true), col("dueAmount", "مستحق الآن", "Due Now", true)],
+      rows,
+      chart: { labels: rows.map((r) => r.unit), values: rows.map((r) => r.collected), money: true } };
   }
   if (["journal", "ledger", "trial_balance", "income_statement", "balance_sheet", "account_statement"].includes(type)) {
     const balances = await accountBalances(companyId, from, to);
@@ -1367,13 +1469,15 @@ app.delete("/api/journal/:id", requireDb, auth, journalGuard("delete"), requireC
 app.put("/api/settings", requireDb, auth, async (req, res) => {
   const settings = cleanBody("settings", req.body);
   delete settings.id;
+  delete settings.fpApiKeyHash;
+  delete settings.fpApiKeySet;
   const canBranding = canCapability(req.user, "settings.branding", req.company);
   const canCompanySettings = canCapability(req.user, "settings.company", req.company);
   if (!can(req.user, "settings", "edit", req.company) || (!canBranding && !canCompanySettings)) {
     return res.status(403).json({ error: "Forbidden: missing settings capability" });
   }
   const brandingFields = ["companyName", "logo", "primaryColor"];
-  const companyFields = ["currency", "taxRate", "whatsapp", "theme"];
+  const companyFields = ["currency", "taxRate", "whatsapp", "theme", "vatNumber", "commercialRegister", "address", "zatcaEnabled", "defaultInvoiceType"];
   if (!canBranding && brandingFields.some((f) => settings[f] !== undefined)) {
     return res.status(403).json({ error: "Forbidden: missing capability settings.branding" });
   }
@@ -1436,10 +1540,11 @@ function collectionGuard(action) {
     if (req.user.role === "superadmin") {
       return res.status(403).json({ error: "Super admin uses platform endpoints" });
     }
-    if (!(req.company.enabledModules || []).includes(collection)) {
-      return res.status(403).json({ error: "Module " + collection + " is not enabled for your company" });
+    const moduleName = moduleForCollection(collection);
+    if (!(req.company.enabledModules || []).includes(moduleName)) {
+      return res.status(403).json({ error: "Module " + moduleName + " is not enabled for your company" });
     }
-    if (!can(req.user, collection, action, req.company)) {
+    if (!can(req.user, moduleName, action, req.company)) {
       return res.status(403).json({ error: "Forbidden: you cannot " + action + " " + collection });
     }
     if (collection === "users" && action !== "view" &&
@@ -1461,6 +1566,272 @@ function collectionGuard(action) {
     next();
   };
 }
+
+
+async function attachZatcaQr(doc, req) {
+  const settings = await getSettings(req.user.companyId);
+  doc.invoiceType = doc.invoiceType || settings.defaultInvoiceType || "simplified";
+  if (doc.customerId && !doc.buyerVat) {
+    const customer = await scopedDoc("customers", doc.customerId, req.user.companyId);
+    if (customer && customer.vatNumber) doc.buyerVat = customer.vatNumber;
+  }
+  doc.issuedAt = doc.issuedAt || new Date().toISOString();
+  if (settings.zatcaEnabled && settings.vatNumber) {
+    doc.zatcaQr = zatcaQrBase64({
+      sellerName: settings.companyName || req.company.name,
+      vatNumber: settings.vatNumber,
+      timestamp: doc.issuedAt,
+      total: doc.total,
+      vatAmount: doc.tax
+    });
+    try {
+      doc.zatcaQrSvg = await QRCode.toString(doc.zatcaQr, { type: "svg", margin: 1, width: 180, errorCorrectionLevel: "M" });
+    } catch (e) { doc.zatcaQrSvg = ""; }
+  }
+  return doc;
+}
+
+// ---- POS ----
+app.post("/api/pos/checkout", requireDb, auth, requirePermission("pos", "create"), async (req, res) => {
+  const body = req.body || {};
+  const itemsIn = Array.isArray(body.items) ? body.items : [];
+  if (!itemsIn.length) return res.status(400).json({ error: "Cart is empty / السلة فاضية" });
+  const discount = round2(body.discount);
+  if (discount > 0 && !canCapability(req.user, "pos.discount", req.company) &&
+      !canCapability(req.user, "sales.discount", req.company)) {
+    return res.status(403).json({ error: "Forbidden: missing capability pos.discount" });
+  }
+  let shift = null;
+  if (body.shiftId) {
+    shift = await scopedDoc("posShifts", body.shiftId, req.user.companyId);
+    if (!shift || shift.status !== "open") return res.status(400).json({ error: "Shift is not open / الوردية غير مفتوحة" });
+  }
+  const items = [];
+  for (const item of itemsIn) {
+    const product = await scopedDoc("products", item.productId, req.user.companyId);
+    if (!product) return res.status(400).json({ error: "Product does not belong to your company" });
+    const qty = Number(item.qty) || 0;
+    if (qty <= 0) return res.status(400).json({ error: "Quantity must be above zero" });
+    items.push({
+      productId: product._id, name: product.name, qty,
+      price: item.price !== undefined ? round2(item.price) : round2(product.price),
+      cost: round2(product.cost)
+    });
+  }
+  const settings = await getSettings(req.user.companyId);
+  const taxRate = body.taxRate !== undefined ? Number(body.taxRate) : (settings.taxRate || 0);
+  const count = await models.sales.countDocuments({ companyId: req.user.companyId });
+  const doc = computeDerived("sales", {
+    _id: newId("pos"), companyId: req.user.companyId,
+    number: "POS-" + (1001 + count),
+    customerId: body.customerId || "",
+    date: new Date().toISOString().slice(0, 10),
+    items, discount, taxRate,
+    status: "paid",
+    paymentMethod: body.paymentMethod === "card" ? "card" : "cash",
+    invoiceType: body.invoiceType || settings.defaultInvoiceType || "simplified",
+    buyerVat: body.buyerVat || "",
+    source: "pos",
+    shiftId: shift ? shift._id : "",
+    paidAmount: round2(body.paidAmount)
+  });
+  doc.changeAmount = round2(Math.max(0, doc.paidAmount - doc.total));
+  if (doc.customerId && !(await scopedDoc("customers", doc.customerId, req.user.companyId))) {
+    return res.status(400).json({ error: "Customer does not belong to your company" });
+  }
+  await attachZatcaQr(doc, req);
+  const created = await models.sales.create(doc);
+  await applyInvoice("sales", created.toObject(), 1);
+  await syncJournalForSource("sales", created.toObject(), req.user.companyId, req.user);
+  if (shift) {
+    shift.salesCount = (shift.salesCount || 0) + 1;
+    shift.salesTotal = round2((shift.salesTotal || 0) + created.total);
+    if (created.paymentMethod === "card") shift.cardTotal = round2((shift.cardTotal || 0) + created.total);
+    else shift.cashTotal = round2((shift.cashTotal || 0) + created.total);
+    shift.expectedCash = round2((shift.openingCash || 0) + (shift.cashTotal || 0));
+    await shift.save();
+  }
+  res.status(201).json({ invoice: maskDoc("sales", created, req), shift: shift ? maskDoc("posShifts", shift, req) : null });
+});
+
+app.post("/api/pos/shifts/open", requireDb, auth, requirePermission("pos", "create"), requireCapability("pos.shift_close"), async (req, res) => {
+  const existing = await models.posShifts.findOne({ companyId: req.user.companyId, status: "open", cashier: req.user.name });
+  if (existing) return res.status(409).json({ error: "You already have an open shift / عندك وردية مفتوحة بالفعل", shift: maskDoc("posShifts", existing, req) });
+  const count = await models.posShifts.countDocuments({ companyId: req.user.companyId });
+  const shift = await models.posShifts.create({
+    _id: newId("shf"), companyId: req.user.companyId,
+    number: "SHIFT-" + (101 + count), cashier: req.user.name,
+    openedAt: new Date().toISOString(), closedAt: "",
+    openingCash: round2(req.body && req.body.openingCash),
+    closingCash: 0, expectedCash: round2(req.body && req.body.openingCash),
+    difference: 0, salesCount: 0, salesTotal: 0, cashTotal: 0, cardTotal: 0, status: "open"
+  });
+  res.status(201).json(maskDoc("posShifts", shift, req));
+});
+
+app.post("/api/pos/shifts/:id/close", requireDb, auth, requirePermission("pos", "edit"), requireCapability("pos.shift_close"), async (req, res) => {
+  const shift = await scopedDoc("posShifts", req.params.id, req.user.companyId);
+  if (!shift) return res.status(404).json({ error: "Shift not found" });
+  if (shift.status !== "open") return res.status(400).json({ error: "Shift already closed" });
+  const shiftSales = await models.sales.find({ companyId: req.user.companyId, shiftId: shift._id }).lean();
+  shift.salesCount = shiftSales.length;
+  shift.salesTotal = round2(shiftSales.reduce((a, s) => a + (s.total || 0), 0));
+  shift.cashTotal = round2(shiftSales.filter((s) => s.paymentMethod !== "card").reduce((a, s) => a + (s.total || 0), 0));
+  shift.cardTotal = round2(shiftSales.filter((s) => s.paymentMethod === "card").reduce((a, s) => a + (s.total || 0), 0));
+  shift.expectedCash = round2((shift.openingCash || 0) + shift.cashTotal);
+  shift.closingCash = round2(req.body && req.body.closingCash);
+  shift.difference = round2(shift.closingCash - shift.expectedCash);
+  shift.closedAt = new Date().toISOString();
+  shift.status = "closed";
+  await shift.save();
+  res.json(maskDoc("posShifts", shift, req));
+});
+
+// ---- AI assistant (local intent engine over real company data) ----
+app.post("/api/assistant/ask", requireDb, auth, requirePermission("assistant", "view"), async (req, res) => {
+  const question = String((req.body && req.body.question) || "").trim();
+  if (!question) return res.status(400).json({ error: "Question is required" });
+  const settings = await getSettings(req.user.companyId);
+  const result = await assistantAnswer({
+    models, companyId: req.user.companyId, user: req.user, company: req.company,
+    question, lang: (req.body && req.body.lang) || "ar", can, settings
+  });
+  // Optional: if an OpenAI key is configured, let it phrase the grounded
+  // local answer more naturally. Numbers always come from the local engine.
+  if (process.env.OPENAI_API_KEY && result.intent !== "denied" && typeof fetch === "function") {
+    try {
+      const aiRes = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + process.env.OPENAI_API_KEY },
+        body: JSON.stringify({
+          model: process.env.OPENAI_MODEL || "gpt-4o-mini",
+          messages: [
+            { role: "system", content: "You are an ERP assistant. Rephrase the grounded answer naturally in the user's language. Never change any number or invent data." },
+            { role: "user", content: "Question: " + question + "\nGrounded answer: " + result.answer }
+          ],
+          temperature: 0.2
+        })
+      });
+      if (aiRes.ok) {
+        const data = await aiRes.json();
+        const text = data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
+        if (text) result.answer = text.trim();
+        result.engine = "openai+local";
+      }
+    } catch (err) { /* local answer stands */ }
+  }
+  res.json({ ...result, engine: result.engine || "local" });
+});
+
+// ---- Fingerprint attendance ----
+async function applyPunches(companyId, rows) {
+  const employees = await models.employees.find({ companyId }).lean();
+  const byCode = {};
+  const byName = {};
+  employees.forEach((e) => {
+    if (e.fingerprintId) byCode[String(e.fingerprintId).trim()] = e;
+    byName[String(e.name || "").trim().toLowerCase()] = e;
+  });
+  let imported = 0;
+  const skipped = [];
+  const grouped = {};
+  for (const raw of rows) {
+    const punch = normalizePunch(raw || {});
+    if (!punch) { skipped.push({ row: raw, reason: "bad datetime" }); continue; }
+    const employee = (punch.code && byCode[punch.code]) || (punch.name && byName[punch.name.toLowerCase()]);
+    if (!employee) { skipped.push({ row: raw, reason: "employee not found: " + (punch.code || punch.name) }); continue; }
+    const key = employee._id + "|" + punch.date;
+    grouped[key] = grouped[key] || { employee, date: punch.date, times: [] };
+    grouped[key].times.push(punch);
+  }
+  for (const group of Object.values(grouped)) {
+    const times = group.times.map((t) => t.time).sort();
+    const checkIn = times[0];
+    const checkOut = times.length > 1 ? times[times.length - 1] : "";
+    const late = checkIn > "09:15";
+    let record = await models.attendance.findOne({ companyId, employeeId: group.employee._id, date: group.date });
+    if (record) {
+      if (!record.checkIn || checkIn < record.checkIn) record.checkIn = checkIn;
+      if (checkOut && (!record.checkOut || checkOut > record.checkOut)) record.checkOut = checkOut;
+      record.status = late && record.status !== "absent" ? "late" : "present";
+      record.source = "fingerprint";
+      await record.save();
+    } else {
+      record = await models.attendance.create({
+        _id: newId("att"), companyId, employeeId: group.employee._id, date: group.date,
+        checkIn, checkOut, status: late ? "late" : "present", source: "fingerprint"
+      });
+    }
+    imported += group.times.length;
+  }
+  return { imported, skipped: skipped.slice(0, 20), skippedCount: skipped.length, days: Object.keys(grouped).length };
+}
+
+app.post("/api/fingerprint/import", requireDb, auth, requirePermission("fingerprint", "create"), requireCapability("fingerprint.import"), async (req, res) => {
+  const rows = Array.isArray(req.body && req.body.rows) ? req.body.rows : [];
+  if (!rows.length) return res.status(400).json({ error: "No punch rows / مفيش بصمات في الملف" });
+  if (rows.length > 5000) return res.status(400).json({ error: "Too many rows (max 5000)" });
+  const result = await applyPunches(req.user.companyId, rows);
+  res.json({ ok: true, ...result });
+});
+
+app.post("/api/fingerprint/punch", requireDb, auth, requirePermission("fingerprint", "create"), async (req, res) => {
+  const now = new Date();
+  const date = now.toISOString().slice(0, 10);
+  const time = now.toISOString().slice(11, 16);
+  let employee = null;
+  if (req.body && req.body.employeeId) {
+    employee = await scopedDoc("employees", req.body.employeeId, req.user.companyId);
+  } else {
+    employee = await models.employees.findOne({ companyId: req.user.companyId, email: req.user.email });
+  }
+  if (!employee) return res.status(400).json({ error: "No employee record linked to your account / مفيش سجل موظف مربوط بحسابك" });
+  const type = req.body && req.body.type === "out" ? "out" : "in";
+  let record = await models.attendance.findOne({ companyId: req.user.companyId, employeeId: employee._id, date });
+  if (!record) {
+    record = await models.attendance.create({
+      _id: newId("att"), companyId: req.user.companyId, employeeId: employee._id, date,
+      checkIn: type === "in" ? time : "", checkOut: type === "out" ? time : "",
+      status: time > "09:15" && type === "in" ? "late" : "present", source: "manual-punch"
+    });
+  } else {
+    if (type === "in" && !record.checkIn) record.checkIn = time;
+    if (type === "out") record.checkOut = time;
+    record.source = "manual-punch";
+    await record.save();
+  }
+  res.json({ ok: true, attendance: maskDoc("attendance", record, req) });
+});
+
+app.post("/api/fingerprint/api-key", requireDb, auth, requirePermission("fingerprint", "edit"), requireCapability("fingerprint.devices"), async (req, res) => {
+  const plain = "fp_" + crypto.randomBytes(24).toString("hex");
+  const hash = crypto.createHash("sha256").update(plain).digest("hex");
+  await models.settings.updateOne(
+    { _id: req.user.companyId },
+    { $set: { fpApiKeyHash: hash, _id: req.user.companyId, companyId: req.user.companyId } },
+    { upsert: true }
+  );
+  res.json({
+    ok: true, apiKey: plain, companyId: req.user.companyId,
+    endpoint: "/api/fingerprint/device-punch",
+    note: "Save this key now, it will not be shown again. A local agent on the device network POSTs punches with header x-api-key."
+  });
+});
+
+// Local-agent endpoint: no user session, per-company API key instead.
+app.post("/api/fingerprint/device-punch", requireDb, async (req, res) => {
+  const companyId = String((req.body && req.body.companyId) || req.headers["x-company-id"] || "");
+  const apiKey = String(req.headers["x-api-key"] || "");
+  if (!companyId || !apiKey) return res.status(401).json({ error: "companyId and x-api-key are required" });
+  const settings = await models.settings.findOne({ companyId }).lean();
+  const hash = crypto.createHash("sha256").update(apiKey).digest("hex");
+  if (!settings || !settings.fpApiKeyHash || settings.fpApiKeyHash !== hash) {
+    return res.status(401).json({ error: "Invalid API key" });
+  }
+  const rows = Array.isArray(req.body.rows) ? req.body.rows : [req.body];
+  const result = await applyPunches(companyId, rows);
+  res.json({ ok: true, ...result });
+});
 
 app.get("/api/:collection", requireDb, auth, collectionGuard("view"), async (req, res) => {
   const collection = req.params.collection;
@@ -1544,6 +1915,7 @@ app.post("/api/:collection", requireDb, auth, collectionGuard("create"), async (
       return res.status(409).json({ error: "Account code already exists in your company" });
     }
   }
+  if (collection === "sales") await attachZatcaQr(doc, req);
   const created = await models[collection].create(doc);
   if (collection === "sales" || collection === "purchases") await applyInvoice(collection, created.toObject(), 1);
   if (collection === "sales") {
@@ -1557,6 +1929,12 @@ app.post("/api/:collection", requireDb, auth, collectionGuard("create"), async (
     }
   }
   if (collection === "fees") await adjustStudentFees(created.studentId, created.amount || 0, req.user.companyId);
+  if (collection === "reReservations" && created.unitId) {
+    await models.reUnits.updateOne(
+      { _id: created.unitId, companyId: req.user.companyId },
+      { $set: { status: created.status === "sold" ? "sold" : "reserved" } }
+    );
+  }
   if (collection === "stockMovements") await adjustProductStock(created.productId, created.qty || 0, req.user.companyId);
   await syncJournalForSource(collection, created.toObject(), req.user.companyId, req.user);
   res.status(201).json(maskDoc(collection, created, req));
@@ -1624,11 +2002,23 @@ async function updateHandler(req, res) {
   if (collection === "sales" || collection === "purchases") await applyInvoice(collection, old, -1);
   if (collection === "fees") await adjustStudentFees(old.studentId, -(old.amount || 0), req.user.companyId);
   if (collection === "stockMovements") await adjustProductStock(old.productId, -(old.qty || 0), req.user.companyId);
+  if (collection === "sales") await attachZatcaQr(merged, req);
   Object.assign(existing, merged);
   await existing.save();
   if (collection === "sales" || collection === "purchases") await applyInvoice(collection, existing.toObject(), 1);
   if (collection === "fees") await adjustStudentFees(existing.studentId, existing.amount || 0, req.user.companyId);
   if (collection === "stockMovements") await adjustProductStock(existing.productId, existing.qty || 0, req.user.companyId);
+  if (collection === "reReservations") {
+    if (old.unitId && old.unitId !== existing.unitId) {
+      await models.reUnits.updateOne({ _id: old.unitId, companyId: req.user.companyId }, { $set: { status: "available" } });
+    }
+    if (existing.unitId) {
+      await models.reUnits.updateOne(
+        { _id: existing.unitId, companyId: req.user.companyId },
+        { $set: { status: existing.status === "sold" ? "sold" : existing.status === "cancelled" ? "available" : "reserved" } }
+      );
+    }
+  }
   await syncJournalForSource(collection, existing.toObject(), req.user.companyId, req.user);
   res.json(maskDoc(collection, existing, req));
 }
@@ -1657,6 +2047,9 @@ app.delete("/api/:collection/:id", requireDb, auth, collectionGuard("delete"), a
   if (collection === "fees") await adjustStudentFees(old.studentId, -(old.amount || 0), req.user.companyId);
   if (collection === "stockMovements") await adjustProductStock(old.productId, -(old.qty || 0), req.user.companyId);
   await existing.deleteOne();
+  if (collection === "reReservations" && old.unitId) {
+    await models.reUnits.updateOne({ _id: old.unitId, companyId: req.user.companyId }, { $set: { status: "available" } });
+  }
   await removeJournalForSource(collection, old._id, req.user.companyId);
   res.json({ ok: true, id: req.params.id });
 });

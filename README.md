@@ -2,7 +2,7 @@
 
 A complete, bilingual (Arabic / English) **multi-tenant SaaS ERP**: many companies subscribe on one platform, and every company gets its own isolated data, users, permissions, branding (name, logo, color), business activity (23 activity presets: trade, retail, wholesale, services, software, school, training center, clinic, restaurant, cafe, factory, construction, real estate, logistics, agriculture, pharmacy, hotel, gym, salon, law office, accounting office, e-commerce, general), plan, seat limit, and subscription status. Inventory, sales, purchases, human resources, projects, school management, accounting, and reporting live in one place.
 
-No local data: the frontend talks to a real Node.js + Express backend on Vercel, and every record lives in MongoDB Atlas. The browser only keeps the login token, the chosen language, and the theme. An AI layer is planned on top of the same clean API and reporting data.
+No local data: the frontend talks to a real Node.js + Express backend on Vercel, and every record lives in MongoDB Atlas. The browser only keeps the login token, the chosen language, and the theme. It also includes POS, ZATCA Phase-1 QR e-invoicing readiness, an in-system AI assistant over real company data, fingerprint attendance import/API, contracting, and real-estate development modules.
 
 > يدعم النظام الواجهة العربية كاملة مع اتجاه RTL، ويمكن التبديل للإنجليزية في أي وقت.
 
@@ -54,6 +54,14 @@ The login screen groups one-click demo accounts by company. Each company sees on
 | HR | hr@services.erp.local | hr123 |
 | Accountant | accountant@services.erp.local | account123 |
 
+**شركة الأفق للمقاولات والتطوير العقاري (Construction & Real Estate, Pro plan)** — contracts/BOQ, progress billings, subcontractors, site expenses, projects/units, reservations, installments, investors, fingerprint:
+
+| Role | Email | Password |
+| --- | --- | --- |
+| Company Admin | construction@erp.local | construction123 |
+| Accountant | accountant@construction.erp.local | account123 |
+| HR | hr@construction.erp.local | hr123 |
+
 **مدرسة النور الدولية (School, Pro plan)** — students, teachers, classes, grades, fees, HR, accounting:
 
 | Role | Email | Password |
@@ -63,7 +71,7 @@ The login screen groups one-click demo accounts by company. Each company sees on
 | Accountant | accountant@school.erp.local | account123 |
 | Teacher | teacher@school.erp.local | teacher123 |
 
-On first connection to an empty database, the backend auto-seeds the three demo companies with their own sample data. If the database already has single-company data, boot migration wraps it into a default company, backfills `companyId` everywhere, and creates the superadmin — idempotent, no data loss. Change these passwords before any real use.
+On first connection to an empty database, the backend auto-seeds the demo companies with their own sample data. If the database already has single-company data, boot migration wraps it into a default company, backfills `companyId` everywhere, and creates the superadmin — idempotent, no data loss. Change these passwords before any real use.
 
 ## Features
 
@@ -107,6 +115,16 @@ On first connection to an empty database, the backend auto-seeds the three demo 
 - **Reports Center, not a data dump:** pick one report from a grouped select (Sales, Inventory, Accounting, Human Resources, School), filter by date range, and only that report renders — summary cards, chart, and table — with **Save / Export CSV** and **Print / PDF** buttons (print view contains only that report, with company name/logo and date)
 - **Each account sees only its own reports:** accountant gets sales/purchases/profit/expenses/revenues/customer & supplier balances; HR gets attendance/payroll/employees/tasks; warehouse gets inventory/low stock/stock movements/warehouse value; sales gets sales/top products/customers; teacher gets grades/fees/students; employee gets own tasks/attendance; admin/manager get all company reports. The server enforces per-report permission (`GET /api/reports/list`, `GET /api/reports/:type`) and custom per-account permissions change report visibility too
 - **Strict UI separation by activity:** sidebar, dashboard KPIs/charts/widgets, search data, reports list, and settings show only modules enabled for the company's activity plus the account's permissions — a trade company has zero school/education items, a school zero inventory/suppliers/warehouses (unless the superadmin explicitly enables them), services zero school. Changing a company's activity in the platform edit wizard asks to confirm and immediately re-presets its modules
+
+
+### POS, ZATCA, AI Assistant, Fingerprint, Contracting & Real Estate
+- **POS (نقاط البيع):** fast checkout screen with product search by name/barcode/SKU (Enter adds an exact barcode/SKU match), cart quantities, discount, tax, cash/card, paid/change calculation, printable receipt, automatic stock decrease, paid sales invoice + journal entry, and shift open/close with opening cash, expected cash, actual cash, and difference. Activity-aware (trade/retail/wholesale/restaurant/cafe/pharmacy/e-commerce) and permission/capability gated (`pos`, `pos.shift_close`, `pos.discount`)
+- **ZATCA e-invoicing readiness:** company VAT number, commercial register, address, enable toggle, and default invoice type in Settings; customer/buyer VAT; standard vs simplified invoice type; every sales/POS invoice gets a **Phase-1 compliant TLV QR** (seller name, VAT number, timestamp, total with VAT, VAT amount) rendered on the invoice/receipt. Honest scope: Phase-2 clearance/reporting needs ZATCA onboarding certificates (CSID) per company — the fields and structure are ready, live clearance is not claimed
+- **AI assistant (المساعد الذكي):** in-system Arabic/English chat answering from the company's real database (sales today/month, POS sales, low stock, top customers/products, profit, pending invoices, attendance today, contracting status, available units/due installments) plus how-to guidance. It respects company isolation and per-account module permissions. It runs locally with grounded calculations; if `OPENAI_API_KEY` is set on the backend it may optionally rephrase the grounded answer without changing numbers
+- **Fingerprint attendance (البصمة):** employee fingerprint IDs, device registry (name/IP/port/serial/location), CSV import from fingerprint devices such as ZKTeco (matched by fingerprint ID or name; first punch = check-in, last punch = check-out, late flagging), manual punch in/out, and a per-company API key so a local agent on the same LAN can `POST /api/fingerprint/device-punch`. Honest scope: a cloud backend cannot pull directly from a LAN device; direct sync needs that small local agent (or CSV export/import)
+- **Contracting (المقاولات):** contracts with client, contract value, retention rate, progress, and BOQ items; progress billings (مستخلصات) with retention/net auto-calculation; subcontractors with paid/remaining; site expenses; automatic journal entries (contracting revenue, retention payable, site costs); contracting report comparing contract value, billed amount/percent, retention, site + subcontractor costs, margin so far, and remaining value
+- **Real-estate development (التطوير العقاري):** projects and units (available/reserved/sold), reservations that update unit status, down payments, installment plans/payments with paid/remaining/due tracking, investor share/invested/returns tracking, automatic journal entries (customer advances, real-estate revenue), and a real-estate report by unit with collected/remaining/due installments
+- New reports: POS shifts/sales, contracting, and real estate — all in the grouped Reports Center with the same per-account permission rules
 
 ### Accounts, Language & WhatsApp
 - **Arabic / English toggle** in the top bar and on the login screen; the whole UI switches language and direction (RTL ⇄ LTR) and the choice is remembered
@@ -183,7 +201,7 @@ Optional manual seed / reset:
 ```bash
 cd backend
 npm run seed           # seed demo companies if empty / run migration
-node seed.js --reset   # wipe and reseed the three demo companies
+node seed.js --reset   # wipe and reseed the demo companies
 ```
 
 ## Deployment Summary
@@ -202,6 +220,7 @@ Environment variables (see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the full
 | `FRONTEND_URL` | No | Frontend URL used in password reset links |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASS` / `MAIL_FROM` | No | Enables password reset emails |
 | `CALLMEBOT_PHONE` / `CALLMEBOT_APIKEY` | No | Enables free WhatsApp admin alerts to your own number |
+| `OPENAI_API_KEY` | No | Optional: lets the AI assistant rephrase its grounded local answer (numbers still come from the database) |
 
 ## Documentation
 
@@ -210,13 +229,11 @@ Environment variables (see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for the full
 - [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — Atlas + Vercel + GitHub Pages, SMTP, and CallMeBot setup
 - [docs/USER_GUIDE.md](docs/USER_GUIDE.md) — Arabic user guide per module
 
-## Roadmap: AI Layer
+## Roadmap
 
-Planned next, on top of the existing API and reports (not included yet):
-
-- AI assistant that answers questions about company numbers (sales, stock, fees, payroll)
+- ZATCA Phase-2 clearance/reporting once a company completes ZATCA onboarding and provides its certificates (CSID)
+- A packaged local fingerprint agent for direct LAN device sync (today: CSV import + device-punch API)
 - Low-stock and cash-flow predictions from invoice and expense history
-- Automatic written summaries for the reports page
 
 ## License
 

@@ -296,3 +296,18 @@ Fine-grained capabilities: `reports.export`, `reports.print`, `sales.discount`, 
 - Company admin **and manager** can create accounts for their own people (e.g. an HR account) and edit per-account permissions from the Users page, own company only; seat limit enforced.
 - A manager cannot create or promote `admin`/`superadmin` accounts, cannot edit or delete admin/superadmin accounts, and cannot grant module actions or capabilities beyond his own effective permissions (explicit over-grants return `403`; role-template excess is clamped into `customPermissions`).
 - Nobody can change their own role or permissions. Company admin can create any company role except superadmin. Superadmin manages any company's users via the platform endpoints.
+
+
+## POS / ZATCA / AI Assistant / Fingerprint
+
+- `POST /api/pos/checkout` — permission `pos:create` (discount needs `pos.discount` or `sales.discount`). Body: `items[{productId,qty}]`, optional `customerId`, `discount`, `taxRate`, `paymentMethod` (`cash`/`card`), `paidAmount`, `invoiceType` (`simplified`/`standard`), `buyerVat`, `shiftId`. Creates a paid sales invoice (`source:"pos"`), decreases stock, posts the journal entry, updates the shift, and returns `{invoice, shift}` including `changeAmount` and ZATCA QR fields when enabled.
+- `POST /api/pos/shifts/open` — `pos:create` + capability `pos.shift_close`; body `openingCash`.
+- `POST /api/pos/shifts/:id/close` — `pos:edit` + `pos.shift_close`; body `closingCash`; returns the shift with recomputed totals and `cashDifference`.
+- ZATCA: set `vatNumber`, `commercialRegister`, `address`, `zatcaEnabled`, `defaultInvoiceType` via `PUT /api/settings`. Sales invoices then carry `invoiceType`, `buyerVat`, `issuedAt`, `zatcaQr` (Phase-1 TLV, base64) and `zatcaQrSvg`. Phase-2 clearance needs ZATCA onboarding certificates per company and is not performed yet.
+- `POST /api/assistant/ask` — permission `assistant:view`; body `{question, lang}` (`ar`/`en`). Answers from company data within the caller's permissions. Optional `OPENAI_API_KEY` only rephrases the grounded answer.
+- `POST /api/fingerprint/import` — `fingerprint:create` + capability `fingerprint.import`; body `{rows:[{employeeCode|name, datetime|date+time, type}]}` (max 5000). Returns `{imported, skipped}`.
+- `POST /api/fingerprint/punch` — `fingerprint:create`; body `{employeeId, type:"in"|"out"}` for a manual punch.
+- `POST /api/fingerprint/api-key` — `fingerprint:edit` + capability `fingerprint.devices`; returns the plain API key once (only its SHA-256 hash is stored), plus `companyId` and endpoint.
+- `POST /api/fingerprint/device-punch` — no user session; headers `x-api-key: <key>`, body `{companyId, rows:[...]}` (or a single punch). For a local agent on the device LAN; the cloud cannot pull from LAN devices directly.
+- Contracting collections: `contracts` (with `boq[]`), `progressBillings`, `subcontractors`, `siteExpenses`. Real-estate collections: `reProjects`, `reUnits`, `reReservations`, `rePayments`, `reInvestors`. All use the generic CRUD routes with their module permissions and post automatic journal entries where financial.
+- New report types: `pos_sales`, `contracting`, `realestate` via `GET /api/reports/:type`.
