@@ -2950,9 +2950,16 @@
     state.authView = "reset";
     window.ERP_API.setToken("");
   }
+  if (!window.ERP_API.token() || state.authView === "reset") {
+    booting = false;
+  }
   render();
   window.ERP_API.publicSettings().then(function (data) {
-    if (data && data.settings) db.settings = data.settings;
+    if (data && data.settings) {
+      db.settings = data.settings;
+      var emailInput = document.getElementById("login-email");
+      if (!session && (!emailInput || !emailInput.value)) render();
+    }
   }).catch(function () { return null; }).then(function () {
     if (!window.ERP_API.token() || state.authView === "reset") {
       booting = false;
