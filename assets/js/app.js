@@ -3246,7 +3246,7 @@
         .then(function (shift) {
           return reloadDb().then(function () {
             refreshContent();
-            toast("تم إغلاق الوردية — الفرق: " + money(shift.cashDifference));
+            toast("تم إغلاق الوردية — الفرق: " + money(shift.difference));
           });
         })
         .catch(function (e) { closeBtn.disabled = false; toast(e.message, true); });
