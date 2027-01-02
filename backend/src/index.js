@@ -1576,7 +1576,7 @@ async function attachZatcaQr(doc, req) {
     if (customer && customer.vatNumber) doc.buyerVat = customer.vatNumber;
   }
   doc.issuedAt = doc.issuedAt || new Date().toISOString();
-  if (settings.zatcaEnabled && settings.vatNumber) {
+  if (settings.zatcaEnabled && /^3\d{13}3$/.test(String(settings.vatNumber || ""))) {
     doc.zatcaQr = zatcaQrBase64({
       sellerName: settings.companyName || req.company.name,
       vatNumber: settings.vatNumber,

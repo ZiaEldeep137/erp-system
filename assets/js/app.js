@@ -3374,24 +3374,28 @@
   function fpRowsFromCsv(text) {
     var rows = parseCsv(text);
     if (!rows.length) return [];
-    var head = rows[0].map(function (h) { return String(h).toLowerCase().replace(/[\s_-]/g, ""); });
+    var head = rows[0].map(function (h) { return String(h).toLowerCase().replace(/[\s_.-]/g, ""); });
     var hasHeader = head.some(function (h) {
       return ["employeeid", "userid", "pin", "code", "name", "datetime", "timestamp", "date", "time", "type", "status", "direction",
+        "acno", "empno", "enrollno", "personid", "employeecode", "employeename", "state", "intime", "outtime",
         "رقمالموظف", "الاسم", "التاريخ", "الوقت", "النوع"].indexOf(h) >= 0;
     });
     function idx(names) {
       for (var i = 0; i < head.length; i++) if (names.indexOf(head[i]) >= 0) return i;
       return -1;
     }
-    var idIdx = hasHeader ? idx(["employeeid", "userid", "pin", "code", "fingerprintid", "رقمالموظف", "رقمالبصمة"]) : 0;
+    var idIdx = hasHeader ? idx(["employeeid", "userid", "pin", "code", "fingerprintid", "acno", "empno", "enrollno", "personid", "employeecode", "رقمالموظف", "رقمالبصمة"]) : 0;
     var nameIdx = hasHeader ? idx(["name", "employeename", "الاسم", "اسمالموظف"]) : 1;
     var dtIdx = hasHeader ? idx(["datetime", "timestamp", "dateandtime", "التاريخوالوقت"]) : 2;
     var dateIdx = hasHeader ? idx(["date", "التاريخ"]) : -1;
     var timeIdx = hasHeader ? idx(["time", "الوقت"]) : -1;
-    var typeIdx = hasHeader ? idx(["type", "status", "direction", "inout", "النوع", "الحالة"]) : 3;
+    var typeIdx = hasHeader ? idx(["type", "state", "status", "direction", "inout", "النوع", "الحالة"]) : 3;
+    var inIdx = hasHeader ? idx(["intime", "checkin", "وقتالدخول"]) : -1;
+    var outIdx = hasHeader ? idx(["outtime", "checkout", "وقتالخروج"]) : -1;
     var dataRows = hasHeader ? rows.slice(1) : rows;
-    return dataRows.map(function (r) {
-      return {
+    var out = [];
+    dataRows.forEach(function (r) {
+      var base = {
         employeeCode: idIdx >= 0 ? r[idIdx] : "",
         name: nameIdx >= 0 ? r[nameIdx] : "",
         datetime: dtIdx >= 0 ? r[dtIdx] : "",
@@ -3399,7 +3403,12 @@
         time: timeIdx >= 0 ? r[timeIdx] : "",
         type: typeIdx >= 0 ? r[typeIdx] : ""
       };
-    }).filter(function (r) { return r.employeeCode || r.name; });
+      if (inIdx >= 0 || outIdx >= 0) {
+        if (inIdx >= 0 && r[inIdx]) out.push(Object.assign({}, base, { time: r[inIdx], type: "in" }));
+        if (outIdx >= 0 && r[outIdx]) out.push(Object.assign({}, base, { time: r[outIdx], type: "out" }));
+      } else out.push(base);
+    });
+    return out.filter(function (r) { return r.employeeCode || r.name; });
   }
   function fingerprintHtml() {
     var todayRows = db.attendance.filter(function (a) { return a.date === today(); });
@@ -3522,7 +3531,7 @@
       '<div class="field"><label>رقم واتساب الشركة</label><input name="whatsapp" value="' + esc(s.whatsapp || "") + '" placeholder="+201234567890"></div>' +
       '<div class="field full"><label>الربط مع هيئة الزكاة والضريبة والجمارك (ZATCA)</label>' +
       '<p class="muted">فعّلها واكتب الرقم الضريبي عشان كل فاتورة بيع يظهر عليها QR متوافق مع المرحلة الأولى. المرحلة الثانية (الربط والاعتماد) تحتاج شهادات تأهيل من الهيئة لكل شركة.</p></div>' +
-      '<div class="field"><label>الرقم الضريبي VAT</label><input name="vatNumber" value="' + esc(s.vatNumber || "") + '" placeholder="300123456700003"></div>' +
+      '<div class="field"><label>الرقم الضريبي VAT</label><input name="vatNumber" value="' + esc(s.vatNumber || "") + '" placeholder="15 رقم يبدأ وينتهي بـ 3"></div>' +
       '<div class="field"><label>السجل التجاري</label><input name="commercialRegister" value="' + esc(s.commercialRegister || "") + '"></div>' +
       '<div class="field"><label>عنوان الشركة</label><input name="address" value="' + esc(s.address || "") + '"></div>' +
       '<div class="field"><label>تفعيل ZATCA QR</label><select name="zatcaEnabled">' +

@@ -6,7 +6,11 @@
 // or a local agent POSTing to /api/fingerprint/device-punch with an API key.
 
 function tlv(tag, value) {
-  const v = Buffer.from(String(value || ""), "utf8");
+  let v = Buffer.from(String(value || ""), "utf8");
+  if (v.length > 255) {
+    v = v.subarray(0, 255);
+    while (v.length && v.toString("utf8").endsWith("�")) v = v.subarray(0, v.length - 1);
+  }
   return Buffer.concat([Buffer.from([tag, v.length]), v]);
 }
 
@@ -285,14 +289,25 @@ function normalizePunch(row) {
   const name = String(row.employeeName || row.name || "").trim();
   let dt = String(row.datetime || row.timestamp || row.dateTime || "").trim();
   if (!dt && row.date) dt = String(row.date).trim() + " " + String(row.time || "00:00").trim();
-  dt = dt.replace("T", " ").replace(/\//g, "-");
-  const m = dt.match(/(\d{4})-(\d{1,2})-(\d{1,2})[ ]+(\d{1,2}):(\d{2})/);
-  if (!m) return null;
+  dt = dt.replace("T", " ").trim();
   const pad = (n) => String(n).padStart(2, "0");
-  const date = m[1] + "-" + pad(m[2]) + "-" + pad(m[3]);
-  const time = pad(m[4]) + ":" + m[5];
+  let date = "";
+  let time = "";
+  let m = dt.match(/(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})[ ]+(\d{1,2}):(\d{2})/);
+  if (m) {
+    date = m[1] + "-" + pad(m[2]) + "-" + pad(m[3]);
+    time = pad(m[4]) + ":" + m[5];
+  } else {
+    m = dt.match(/(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})[ ]+(\d{1,2}):(\d{2})/);
+    if (!m) return null;
+    let day = Number(m[1]);
+    let month = Number(m[2]);
+    if (day <= 12 && month > 12) { const swap = day; day = month; month = swap; }
+    date = m[3] + "-" + pad(month) + "-" + pad(day);
+    time = pad(m[4]) + ":" + m[5];
+  }
   const rawType = String(row.type || row.direction || row.state || "").toLowerCase();
-  const type = /out|انصراف|خروج|1/.test(rawType) && !/in|حضور|دخول/.test(rawType) ? "out" : "in";
+  const type = /(^|[^a-z])out([^a-z]|$)|c\/out|انصراف|خروج|^1$/.test(rawType) ? "out" : "in";
   return { code, name, date, time, type, hasType: !!rawType };
 }
 
